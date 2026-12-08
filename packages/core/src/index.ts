@@ -55,3 +55,6 @@ export {
   firstOccupancyTick,
 } from './echo.js';
 export type { EchoTick, EchoTimeline } from './echo.js';
+
+export { createGame, tick, stateHash, SimError } from './sim.js';
+export type { SimState, SimStatus } from './sim.js';
