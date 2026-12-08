@@ -1,0 +1,23 @@
+{
+  "name": "chronomaze",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/core",
+    "packages/web"
+  ],
+  "scripts": {
+    "build": "npm run build -w @chronomaze/core && npm run build -w @chronomaze/web",
+    "test": "vitest run",
+    "lint": "eslint .",
+    "typecheck": "tsc -b packages/core packages/web"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "eslint": "^9.17.0",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.18.1",
+    "vitest": "^2.1.8"
+  }
+}

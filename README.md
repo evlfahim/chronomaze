@@ -1,0 +1,42 @@
+# ChronoMaze
+
+A seeded browser maze where every completed loop replays your past self as a solid echo — and the real puzzle is deliberately walking the path that makes your own history open the gates you need next time.
+
+## Monorepo layout
+
+```
+chronomaze/
+├── packages/
+│   ├── core/   @chronomaze/core — pure, deterministic simulation. Zero DOM imports.
+│   └── web/    @chronomaze/web  — canvas renderer + UI adapter (the only DOM-touching package).
+├── eslint.config.js   ESLint 9 flat config (typescript-eslint strict)
+├── vitest.config.ts   Vitest, aliases workspace packages to source
+├── tsconfig.base.json Shared strict TypeScript settings
+└── tsconfig.json      Root project for config files
+```
+
+## Requirements
+
+- Node 20+ (developed on Node 22)
+- npm 10+
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `npm install` | Install all workspace dependencies |
+| `npm test` | Run the full Vitest suite (core + web smoke tests) |
+| `npm run lint` | ESLint over the whole repo (strict typescript-eslint) |
+| `npm run typecheck` | `tsc -b` project references check, no emit surprises |
+| `npm run build` | Build core then web with project references |
+
+## Architecture notes
+
+- **packages/core** never imports `document`, `window`, or canvas APIs, so it runs unchanged in Node, a worker, or a browser. It currently exposes `CORE_VERSION` and a deterministic `fnv1a` hash placeholder that later steps replace with the real maze generator, echo recorder, simulation, and solver.
+- **packages/web** is a thin adapter that re-exports the core and will host the canvas renderer. Vitest aliases `@chronomaze/core` to its source so tests never require a prior build.
+- TypeScript is strict everywhere, including `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, and `noImplicitOverride`.
+- Build output goes to `dist/` (gitignored); tests create no persistent artifacts.
+
+## Roadmap
+
+See `SENTRY-PLAN.md` for the full 15-step build plan (seeded maze generation, echo mechanics, plate/gate puzzles, solver, level pack, renderer, accessibility, plugin surface, docs).

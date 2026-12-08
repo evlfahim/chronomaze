@@ -1,0 +1,13 @@
+{
+  "name": "@chronomaze/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Canvas renderer and UI adapter for ChronoMaze.",
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@chronomaze/core": "*"
+  }
+}

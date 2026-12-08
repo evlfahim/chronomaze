@@ -1,0 +1,22 @@
+/**
+ * @chronomaze/core — pure simulation core.
+ *
+ * This package must never import DOM, window, or canvas APIs so it can run
+ * unchanged in Node, a worker, or a browser.
+ */
+
+/** Returns the ChronoMaze core version string. */
+export const CORE_VERSION = '0.1.0';
+
+/**
+ * Smoke-test helper: a tiny deterministic hash used by early regression tests.
+ * Later steps replace this with the real maze/sim state hashing.
+ */
+export function fnv1a(input: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
