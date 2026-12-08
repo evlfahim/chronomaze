@@ -1,0 +1,53 @@
+# ChronoMaze
+
+> A seeded browser maze where every completed loop replays your past self as a solid echo — and the real puzzle is deliberately walking the path that makes your own history open the gates you need next time.
+
+Task: ChronoMaze: browser maze where each run leaves an echo of your past self that blocks or holds open tiles on the next loop; better than generic mazes by making your own history the mechanic #game #web _(idea from Jarvis)_
+
+## Why it is better than what exists
+- Echo-Maze's ghost is a pure obstacle to dodge; here echoes are load-bearing puzzle pieces that hold pressure plates open, so your past self is both threat and tool
+- No level authoring or proof of solvability — ChronoMaze ships a state-space solver that validates every bundled and generated level before it can ship
+- Echo-Maze has no loop budget, no gates, no progression; ChronoMaze has a finite loop count, escalating multi-echo plate puzzles, and 12 hand-tuned + 20 validated generated levels
+- Non-deterministic feel — ChronoMaze is fully seeded and deterministic, so any run is shareable as a 12-character seed + level id
+- Monolithic canvas script with no testable core — ChronoMaze splits pure simulation from rendering so the mechanic is unit-tested and reusable as a plugin
+- Trivially triggered mechanics — gates require sustained multi-tick, multi-echo presence, verified by tests across many seeds
+- No accessibility — ChronoMaze has a colorblind-safe palette, keyboard-only play, reduced-motion mode, and slow-mo
+
+## Features
+- Deterministic seeded maze generation (recursive backtracker + braid pass) with a stable maze hash for regression tests
+- Echo recorder: per-tick occupancy and action timeline, compactly serialized so a whole run is a shareable string
+- Echo-as-wall rule: past selves are solid, and colliding with one triggers a paradox reset that burns a loop from your budget
+- Plate-and-gate coupling: a gate opens only while at least one echo has stood on its plate for K consecutive ticks, so a single brush past a plate never solves anything
+- Multi-echo puzzles: later levels require two plates held simultaneously, which is impossible without routing your earlier loops to cooperate
+- Anchor echoes: some loops freeze permanently as walls, permanently reshaping the maze you have to thread
+- Finite loop budget with per-level par, star rating, and a rewind-one-loop affordance so failures teach rather than punish
+- State-space solver (BFS over player position x echo timeline offsets) that proves solvability and reports the minimal loop count
+- Level pack: 12 hand-tuned levels plus 20 procedurally generated levels, all machine-validated by `npm run validate:levels`
+- Canvas renderer with echo trails, gate/plate states, tick HUD, and a debug overlay showing the solver's proof path
+- Shareable runs: seed + level id + echo timeline encoded in the URL, so a solved puzzle can be sent as a link
+- Accessibility: colorblind-safe palette, full keyboard control, reduced-motion mode, adjustable playback speed
+- Zero runtime dependencies in the core package; the web package is the only thing that touches the DOM
+- Plugin surface: a `<chrono-maze>` custom element plus a `ChronoMazeAPI` (createGame, tick, setInput, serialize, onEvent) for embedding in any host
+
+## Stack
+TypeScript (strict) on Node 20, npm workspaces monorepo: packages/core (pure simulation, zero DOM imports) and packages/web (Vite + HTML5 canvas UI), Vitest + jsdom for tests, zod for the level schema, no paid services or network calls at runtime
+
+## Becoming a plugin
+packages/core never imports DOM, window, or canvas, so it runs unchanged in Node, a worker, or a browser. The web package is a thin adapter that feeds keyboard events into ChronoMazeAPI.setInput and paints the state the core returns. To wrap as a plugin: (1) `import { ChronoMazeAPI } from 'chronomaze/core'`, (2) call `createGame(levelJSON, { seed })` and drive it with your host's tick loop or `requestAnimationFrame`, (3) subscribe to `onEvent('gate'|'paradox'|'solved')` to render your host's own HUD, (4) mount the bundled `<chrono-maze>` custom element if you want the canvas for free. Concrete hosts: a browser-extension content script that overlays a daily ChronoMaze on a new-tab page, an Obsidian/Electron plugin panel, or a `<iframe>`-free embed in any static site by copying the two built bundles.
+
+## Steps
+- [ ] 1. Scaffold the npm-workspace monorepo with packages/core and packages/web, strict tsconfig, Vitest, ESLint, and a smoke test; verify with `npm test` and `npm run lint` both green.
+- [ ] 2. Implement the seeded RNG and deterministic maze generator (recursive backtracker plus braid pass) in packages/core/maze.ts with a stable maze hash; verify with a test asserting identical hashes across 100 seeds and different hashes for different seeds.
+- [ ] 3. Define the zod level schema (grid, walls, plates, gates, anchors, loop budget, par) and a loader that rejects malformed input; verify with tests that accept the bundled sample level and reject five malformed variants.
+- [ ] 4. Implement the pure echo recorder that captures per-tick occupancy and actions into a compact timeline with serialize/deserialize; verify with a round-trip test over 500 recorded ticks.
+- [ ] 5. Implement the deterministic simulation core in packages/core/sim.ts: tick(state, input) returning the next state with wall collision and loop-budget accounting; verify with a test asserting byte-identical state hashes across 50 seeds for the same input script.
+- [ ] 6. Implement the echo-as-wall and paradox rules: replayed echoes become solid tiles and colliding with one resets position and decrements the loop budget; verify with a test that a scripted collision fires exactly one reset and one budget decrement.
+- [ ] 7. Implement plate-and-gate coupling where a gate opens only while an echo has occupied its plate for K consecutive ticks; verify with a test asserting the gate stays closed after a single-tick brush and opens only past the K-tick threshold.
+- [ ] 8. Implement anchor echoes that freeze permanently as walls and the multi-plate simultaneous-hold rule; verify with a test across 20 seeds that no single echo can satisfy a two-plate level.
+- [ ] 9. Implement the state-space solver (BFS over player position x echo timeline offsets) returning solvability plus minimal loop count; verify with a test that solves three bundled puzzles and correctly flags a deliberately unsolvable one.
+- [ ] 10. Author the level pack: 12 hand-tuned levels plus 20 procedurally generated ones, each passed through the solver; verify with `npm run validate:levels` reporting 32/32 solvable and within par.
+- [ ] 11. Build the canvas renderer in packages/web: grid, player, echo trails, gate and plate states, loop-budget HUD, and a solver-proof debug overlay; verify with a jsdom smoke test asserting draw calls for a fixed state snapshot.
+- [ ] 12. Wire input and the UI adapter: arrow/WASD movement, rewind-one-loop, restart, level select, and URL-encoded seed sharing; verify with an integration test that keyboard events produce the expected state transitions.
+- [ ] 13. Add polish and accessibility: colorblind-safe palette, keyboard-only play, reduced-motion mode, adjustable playback speed, and localStorage progress; verify with `npm run check:a11y` passing with zero violations.
+- [ ] 14. Extract the plugin surface: a `<chrono-maze>` custom element and `ChronoMazeAPI` (createGame, tick, setInput, serialize, onEvent) with an event bus; verify with a Node-only test that imports packages/core with no jsdom and drives 200 ticks headlessly.
+- [ ] 15. Write the README with run instructions, the level JSON format, architecture notes, and a step-by-step plugin wrapping guide for browser-extension, Obsidian, and iframe-free embed hosts; verify with `npm run docs:check` confirming no truncated sections and that every documented command exists.
