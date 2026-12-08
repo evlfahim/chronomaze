@@ -32,7 +32,7 @@ chronomaze/
 
 ## Architecture notes
 
-- **packages/core** never imports `document`, `window`, or canvas APIs, so it runs unchanged in Node, a worker, or a browser. It exposes `CORE_VERSION`, a deterministic `fnv1a` hash, and the maze module (`src/maze.ts`): `mulberry32` seeded RNG, `generateMaze(width, height, seed, { braid })` (iterative recursive backtracker + optional braid pass), `mazeHash` (stable 8-char hex), and `serializeMaze`/`deserializeMaze` for compact maze strings. Later steps add the echo recorder, simulation, and solver.
+- **packages/core** never imports `document`, `window`, or canvas APIs, so it runs unchanged in Node, a worker, or a browser. It exposes `CORE_VERSION`, a deterministic `fnv1a` hash, the maze module (`src/maze.ts`): `mulberry32` seeded RNG, `generateMaze(width, height, seed, { braid })` (iterative recursive backtracker + optional braid pass), `mazeHash` (stable 8-char hex), and `serializeMaze`/`deserializeMaze` for compact maze strings. The level module (`src/level.ts`) defines the zod schema for level documents (grid, walls, plates, gates, anchors, loop budget, par) and exports `loadLevel`/`loadLevelFromJSON` which reject malformed input with descriptive errors. Later steps add the echo recorder, simulation, and solver.
 - **packages/web** is a thin adapter that re-exports the core and will host the canvas renderer. Vitest aliases `@chronomaze/core` to its source so tests never require a prior build.
 - TypeScript is strict everywhere, including `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, and `noImplicitOverride`.
 - Build output goes to `dist/` (gitignored); tests create no persistent artifacts.

@@ -33,3 +33,6 @@ export {
   deserializeMaze,
 } from './maze.js';
 export type { Maze, MazeOptions } from './maze.js';
+
+export { levelSchema, loadLevel, loadLevelFromJSON, LevelParseError } from './level.js';
+export type { Level } from './level.js';
