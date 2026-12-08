@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { loadLevel, loadLevelFromJSON, LevelParseError, levelSchema } from '../src/level.js';
 import { generateMaze } from '../src/maze.js';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 /** Build a minimal valid level document for testing. */
 function makeValidLevel(): {
@@ -239,5 +241,20 @@ describe('level schema', () => {
     const withoutAnchors = { ...level };
     delete (withoutAnchors as Record<string, unknown>).anchors;
     expect(() => loadLevel(withoutAnchors)).toThrow(LevelParseError);
+  });
+
+  it('accepts the bundled sample level', () => {
+    const samplePath = join(import.meta.dirname!, '..', 'sample-level.json');
+    const json = readFileSync(samplePath, 'utf-8');
+    const level = loadLevelFromJSON(json);
+    expect(level.id).toBe('sample-01');
+    expect(level.width).toBe(5);
+    expect(level.height).toBe(4);
+    expect(level.walls).toHaveLength(20);
+    expect(level.plates).toHaveLength(1);
+    expect(level.gates).toHaveLength(1);
+    expect(level.anchors).toHaveLength(0);
+    expect(level.loopBudget).toBe(5);
+    expect(level.par).toBe(3);
   });
 });
