@@ -48,6 +48,44 @@ import {
   type EchoTimeline,
 } from './echo.js';
 
+/**
+ * An anchor echo: a frozen, permanent echo that occupies its cell on EVERY
+ * tick of every loop. Anchors are level-authored (they are not recorded from
+ * a run), so they are represented as a synthetic timeline whose every tick
+ * sits on the anchor cell. This lets the existing echo machinery (echo-as-wall
+ * collision, plate-hold streaks) treat anchors uniformly.
+ */
+export interface AnchorEcho {
+  readonly width: number;
+  readonly height: number;
+  readonly ticks: readonly EchoTick[];
+  /** The frozen cell this anchor permanently occupies. */
+  readonly at: { readonly x: number; readonly y: number };
+}
+
+/**
+ * Build the synthetic frozen timeline for an anchor at (x, y). The timeline
+ * is long enough to cover any plausible loop length (grids are <= 64x64, so
+ * 4096 ticks bounds every meaningful loop); occupancy checks beyond the end
+ * simply report "not occupied", which is safe because anchors are static.
+ */
+export function makeAnchorEcho(x: number, y: number, width: number, height: number): AnchorEcho {
+  const ticks: EchoTick[] = [];
+  for (let i = 0; i < 4096; i++) {
+    ticks.push({ tick: i, x, y, action: ACTION_IDLE });
+  }
+  return { width, height, ticks, at: { x, y } };
+}
+
+/**
+ * The anchor echoes for a level: one synthetic frozen timeline per authored
+ * anchor. Deterministic and pure; the result is cheap to build and stable
+ * across calls with the same level.
+ */
+export function anchorEchoes(level: Level): AnchorEcho[] {
+  return level.anchors.map((a) => makeAnchorEcho(a.at.x, a.at.y, level.width, level.height));
+}
+
 /** Lifecycle status of a simulation run. */
 export type SimStatus = 'playing' | 'solved' | 'failed';
 
@@ -188,9 +226,11 @@ export function tick(state: SimState, input: number): SimState {
   // Plate-and-gate coupling: a gate is open on this tick only while some
   // completed echo has held one of its plates for `holdTicks` consecutive
   // loop-ticks ending at this tick. The live player's presence never counts.
+  // Anchors count as permanent echo occupants: an anchor standing on a linked
+  // plate holds the gate open forever.
   const openGates = new Set<string>();
   for (const gate of level.gates) {
-    if (gateIsOpen(level, state.echoes, state.loopStartTick, state.tick, gate)) {
+    if (gateIsOpen(level, state.echoes, state.loopStartTick, state.tick, gate, anchorEchoes(level))) {
       openGates.add(gate.id);
     }
   }
