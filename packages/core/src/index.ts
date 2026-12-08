@@ -36,3 +36,22 @@ export type { Maze, MazeOptions } from './maze.js';
 
 export { levelSchema, loadLevel, loadLevelFromJSON, LevelParseError } from './level.js';
 export type { Level } from './level.js';
+
+export {
+  ACTION_IDLE,
+  ACTION_UP,
+  ACTION_RIGHT,
+  ACTION_DOWN,
+  ACTION_LEFT,
+  ACTION_PARADOX,
+  ACTION_REWIND,
+  ACTION_SOLVED,
+  EchoRecorder,
+  EchoError,
+  serializeTimeline,
+  deserializeTimeline,
+  timelineHash,
+  occupancyGrid,
+  firstOccupancyTick,
+} from './echo.js';
+export type { EchoTick, EchoTimeline } from './echo.js';
