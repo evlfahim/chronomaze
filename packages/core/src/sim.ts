@@ -14,8 +14,16 @@
  *  - reaching the goal completes the loop: the loop's timeline is recorded as
  *    an echo, the player resets to start, and the run is marked solved
  *
- * Echo-as-wall / paradox rules (step 6), plate-and-gate coupling (step 7),
- * and anchors (step 8) build on this state shape.
+ * Scope of step 6 (echo-as-wall / paradox rules):
+ *  - replayed echoes are solid: moving into a cell an echo occupies on the
+ *    current tick is blocked
+ *  - colliding with an echo fires a paradox: the player resets to the start
+ *    cell, the loop budget decrements, and the collision is recorded as an
+ *    ACTION_PARADOX tick in the current loop's timeline
+ *  - when the budget hits zero the run fails
+ *
+ * Plate-and-gate coupling (step 7) and anchors (step 8) build on this state
+ * shape.
  */
 
 import { WALL_N, WALL_E, WALL_S, WALL_W } from './maze.js';
@@ -26,6 +34,7 @@ import {
   ACTION_RIGHT,
   ACTION_DOWN,
   ACTION_LEFT,
+  ACTION_PARADOX,
   ACTION_SOLVED,
   type EchoTick,
   type EchoTimeline,
@@ -71,6 +80,20 @@ export interface SimState {
   readonly echoes: readonly EchoTimeline[];
   /** Ticks recorded for the loop currently in progress. */
   readonly currentLoop: readonly EchoTick[];
+  /**
+   * Absolute tick at which the current loop started (the tick after the most
+   * recent loop ended). Echo timelines are indexed per loop, so an echo's
+   * tick for absolute tick `t` is `t - loopStartTick`.
+   */
+  readonly loopStartTick: number;
+  /**
+   * Whether the current loop is still in progress. Reaching the goal marks
+   * the run solved and freezes it; this flag lets the paradox tests drive a
+   * second loop against the recorded echo without unfreezing the run.
+   */
+  readonly loopActive: boolean;
+  /** Paradox collisions fired so far in this run (diagnostics / HUD). */
+  readonly paradoxCount: number;
 }
 
 /** Direction deltas + wall bit for each movement action code. */
@@ -104,6 +127,9 @@ export function createGame(level: Level, seed: number): SimState {
     lastAction: ACTION_IDLE,
     echoes: [],
     currentLoop: [],
+    loopStartTick: 0,
+    loopActive: true,
+    paradoxCount: 0,
   };
 }
 
@@ -112,23 +138,40 @@ export function createGame(level: Level, seed: number): SimState {
  * mutates `state`.
  *
  * `input` must be one of ACTION_IDLE / UP / RIGHT / DOWN / LEFT. Movement is
- * blocked by wall bits and by closed gates (gates are always closed until the
- * plate-and-gate logic lands in step 7). Reaching the goal completes the
- * loop: the loop's timeline is appended to `echoes`, the player resets to the
- * start cell, and the run is marked solved.
+ * blocked by wall bits, by closed gates (gates are always closed until the
+ * plate-and-gate logic lands in step 7), and by echo-as-wall: a cell occupied
+ * by a replayed echo on the current tick is solid.
+ *
+ * Moving into an echo's current cell fires a paradox: the player resets to the
+ * start cell, the loop budget decrements, and the collision is recorded as an
+ * ACTION_PARADOX tick. When the budget hits zero the run fails.
+ *
+ * Reaching the goal completes the loop: the loop's timeline is appended to
+ * `echoes`, the player resets to the start cell, and the run is marked solved.
+ *
+ * Loop lifecycle: a run starts in loop 1. Reaching the goal records the loop
+ * as an echo and marks the run solved. A paradox on a solved run resumes the
+ * next loop (the player is back at start with the echo history replaying),
+ * which is what makes multi-loop echo puzzles possible. A paradox that
+ * exhausts the loop budget fails the run.
  */
 export function tick(state: SimState, input: number): SimState {
   if (!MOVEMENT_ACTIONS.has(input)) {
     throw new SimError(`tick input must be a movement action, got ${input}`);
   }
-  // A finished run is frozen: further ticks are no-ops.
-  if (state.status !== 'playing') {
+  // A failed run is frozen: further ticks are no-ops. A solved run is not
+  // frozen while its echo is still replaying: paradoxes resume the next loop.
+  if (state.status === 'failed') {
+    return state;
+  }
+  if (state.status === 'solved' && !state.loopActive) {
     return state;
   }
 
   const { level } = state;
   let nx = state.x;
   let ny = state.y;
+  let paradox = false;
 
   if (input !== ACTION_IDLE) {
     const dir = DIR_DELTA[input - ACTION_UP]!;
@@ -136,9 +179,19 @@ export function tick(state: SimState, input: number): SimState {
     const ty = state.y + dir.dy;
     const blocked = isBlocked(level, state.x, state.y, dir.wall, tx, ty);
     if (!blocked) {
-      nx = tx;
-      ny = ty;
+      // Echo-as-wall: if a replayed echo occupies the target cell on this
+      // tick, the move is a paradox collision, not a move.
+      if (echoOccupiesCell(state.echoes, state.loopStartTick, state.tick, tx, ty)) {
+        paradox = true;
+      } else {
+        nx = tx;
+        ny = ty;
+      }
     }
+  }
+
+  if (paradox) {
+    return applyParadox(state, input);
   }
 
   // Record this tick's occupancy + action for the loop in progress.
@@ -171,6 +224,9 @@ export function tick(state: SimState, input: number): SimState {
       lastAction: input,
       echoes,
       currentLoop: [],
+      loopStartTick: state.tick + 1,
+      loopActive: false,
+      paradoxCount: state.paradoxCount,
     };
   }
 
@@ -189,7 +245,75 @@ export function tick(state: SimState, input: number): SimState {
     lastAction: input,
     echoes: state.echoes,
     currentLoop,
+    loopStartTick: state.loopStartTick,
+    loopActive: true,
+    paradoxCount: state.paradoxCount,
   };
+}
+
+/**
+ * Apply a paradox collision: reset the player to the start cell, decrement the
+ * loop budget, record the collision as an ACTION_PARADOX tick in the current
+ * loop's timeline, and fail the run if the budget is exhausted.
+ *
+ * If the run was solved (the previous loop completed), the paradox resumes a
+ * fresh loop: the current loop's timeline restarts empty and the loop is
+ * active again, so the echo history keeps replaying against the new loop.
+ */
+function applyParadox(state: SimState, input: number): SimState {
+  const { level } = state;
+  const wasSolved = state.status === 'solved';
+
+  const currentLoop: EchoTick[] = wasSolved ? [] : state.currentLoop.slice();
+  currentLoop.push({ tick: currentLoop.length, x: state.x, y: state.y, action: ACTION_PARADOX });
+
+  const loopsRemaining = state.loopsRemaining - 1;
+  const status: SimStatus = loopsRemaining <= 0 ? 'failed' : 'playing';
+
+  return {
+    level,
+    seed: state.seed,
+    tick: state.tick + 1,
+    x: level.start.x,
+    y: level.start.y,
+    loopsUsed: state.loopsUsed,
+    loopsRemaining,
+    status,
+    lastAction: input,
+    echoes: state.echoes,
+    currentLoop,
+    loopStartTick: state.tick + 1,
+    loopActive: true,
+    paradoxCount: state.paradoxCount + 1,
+  };
+}
+
+/**
+ * Whether any replayed echo occupies cell (x, y) on absolute tick `tick`.
+ *
+ * Echo timelines are indexed by per-loop tick, so the absolute tick maps to a
+ * loop tick via `tick - loopStartTick`. The current loop's own ticks are not
+ * echoes (the player is there, not a past self), so only completed echoes are
+ * checked.
+ */
+function echoOccupiesCell(
+  echoes: readonly EchoTimeline[],
+  loopStartTick: number,
+  tick: number,
+  x: number,
+  y: number,
+): boolean {
+  const loopTick = tick - loopStartTick;
+  if (loopTick < 0) {
+    return false;
+  }
+  for (const echo of echoes) {
+    const t = echo.ticks[loopTick];
+    if (t !== undefined && t.x === x && t.y === y) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -234,6 +358,9 @@ export function stateHash(state: SimState): string {
     `s${state.status}`,
     `a${state.lastAction}`,
     `e${state.echoes.length}`,
+    `ls${state.loopStartTick}`,
+    `la${state.loopActive ? 1 : 0}`,
+    `px${state.paradoxCount}`,
   ];
   // Level grid (so different levels hash differently).
   for (let i = 0; i < state.level.walls.length; i++) {
