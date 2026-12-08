@@ -22,8 +22,16 @@
  *    ACTION_PARADOX tick in the current loop's timeline
  *  - when the budget hits zero the run fails
  *
- * Plate-and-gate coupling (step 7) and anchors (step 8) build on this state
- * shape.
+ * Scope of step 7 (plate-and-gate coupling):
+ *  - a gate is OPEN on a tick only while at least one completed echo has
+ *    occupied one of its linked plates for `holdTicks` consecutive loop-ticks
+ *    ending at the current tick; otherwise it is closed and blocks movement
+ *  - the live player's own presence on a plate never opens a gate: only echo
+ *    history counts, so a single-tick brush of a plate never solves anything
+ *  - `isGateOpen(state, gateId)` exposes the per-tick gate state for the
+ *    renderer and HUD
+ *
+ * Anchors (step 8) and the solver (step 9) build on this state shape.
  */
 
 import { WALL_N, WALL_E, WALL_S, WALL_W } from './maze.js';
@@ -138,9 +146,14 @@ export function createGame(level: Level, seed: number): SimState {
  * mutates `state`.
  *
  * `input` must be one of ACTION_IDLE / UP / RIGHT / DOWN / LEFT. Movement is
- * blocked by wall bits, by closed gates (gates are always closed until the
- * plate-and-gate logic lands in step 7), and by echo-as-wall: a cell occupied
+ * blocked by wall bits, by closed gates, and by echo-as-wall: a cell occupied
  * by a replayed echo on the current tick is solid.
+ *
+ * Plate-and-gate coupling: a gate is open on a tick only while at least one
+ * completed echo has occupied one of its linked plates for `holdTicks`
+ * consecutive loop-ticks ending at that tick. The live player's presence on a
+ * plate never opens a gate, so a single-tick brush of a plate never solves
+ * anything; the gate closes again as soon as the hold streak breaks.
  *
  * Moving into an echo's current cell fires a paradox: the player resets to the
  * start cell, the loop budget decrements, and the collision is recorded as an
@@ -172,11 +185,21 @@ export function tick(state: SimState, input: number): SimState {
   let ny = state.y;
   let paradox = false;
 
+  // Plate-and-gate coupling: a gate is open on this tick only while some
+  // completed echo has held one of its plates for `holdTicks` consecutive
+  // loop-ticks ending at this tick. The live player's presence never counts.
+  const openGates = new Set<string>();
+  for (const gate of level.gates) {
+    if (gateIsOpen(level, state.echoes, state.loopStartTick, state.tick, gate)) {
+      openGates.add(gate.id);
+    }
+  }
+
   if (input !== ACTION_IDLE) {
     const dir = DIR_DELTA[input - ACTION_UP]!;
     const tx = state.x + dir.dx;
     const ty = state.y + dir.dy;
-    const blocked = isBlocked(level, state.x, state.y, dir.wall, tx, ty);
+    const blocked = isBlocked(level, state.x, state.y, dir.wall, tx, ty, openGates);
     if (!blocked) {
       // Echo-as-wall: if a replayed echo occupies the target cell on this
       // tick, the move is a paradox collision, not a move. The echo's
@@ -326,9 +349,18 @@ function echoOccupiesCell(
 
 /**
  * Whether moving from (cx, cy) in direction `wall` into (tx, ty) is blocked
- * by a wall bit or a closed gate.
+ * by a wall bit or a closed gate. `openGates` holds the ids of gates that are
+ * open on the current tick (see `gateIsOpen`); closed gates block movement.
  */
-function isBlocked(level: Level, cx: number, cy: number, wall: number, tx: number, ty: number): boolean {
+function isBlocked(
+  level: Level,
+  cx: number,
+  cy: number,
+  wall: number,
+  tx: number,
+  ty: number,
+  openGates: ReadonlySet<string>,
+): boolean {
   // Out-of-bounds target is always blocked (defensive; wall bits should cover it).
   if (tx < 0 || ty < 0 || tx >= level.width || ty >= level.height) {
     return true;
@@ -338,13 +370,85 @@ function isBlocked(level: Level, cx: number, cy: number, wall: number, tx: numbe
   if (cell & wall) {
     return true;
   }
-  // Closed gates block movement (open logic lands in step 7).
+  // Closed gates block movement; open ones are passable.
   for (const gate of level.gates) {
-    if (gate.at.x === tx && gate.at.y === ty) {
+    if (gate.at.x === tx && gate.at.y === ty && !openGates.has(gate.id)) {
       return true;
     }
   }
   return false;
+}
+
+/**
+ * Whether a gate is open on the current tick.
+ *
+ * A gate is open only while at least one of its linked plates has been
+ * occupied by a COMPLETED echo for `holdTicks` consecutive loop-ticks ending
+ * at the current tick. The live player's own presence on a plate never opens
+ * a gate — only echo history counts — so a single-tick brush of a plate (by
+ * the player or by an echo) never opens anything.
+ *
+ * Echo timelines are indexed by per-loop tick, so the absolute tick maps to a
+ * loop tick via `tick - loopStartTick`.
+ */
+export function gateIsOpen(
+  level: Level,
+  echoes: readonly EchoTimeline[],
+  loopStartTick: number,
+  tick: number,
+  gate: Level['gates'][number],
+): boolean {
+  const loopTick = tick - loopStartTick;
+  if (loopTick < 0) {
+    return false;
+  }
+  const plateCells = new Set<string>();
+  for (const pid of gate.plates) {
+    const plate = level.plates.find((p) => p.id === pid);
+    if (plate) {
+      plateCells.add(`${plate.at.x},${plate.at.y}`);
+    }
+  }
+  if (plateCells.size === 0) {
+    return false;
+  }
+  const k = gate.holdTicks;
+  // Check every completed echo: does it occupy a linked plate for k
+  // consecutive loop-ticks ending exactly at `loopTick`?
+  for (const echo of echoes) {
+    if (echo.ticks.length < k) {
+      continue;
+    }
+    let held = 0;
+    for (let i = loopTick - k + 1; i <= loopTick; i++) {
+      if (i < 0) {
+        break;
+      }
+      const t = echo.ticks[i];
+      if (t !== undefined && plateCells.has(`${t.x},${t.y}`)) {
+        held++;
+      } else {
+        break;
+      }
+    }
+    if (held >= k) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether a specific gate is open on the current tick. Convenience wrapper
+ * around `gateIsOpen` for the renderer, HUD, and tests. Returns false for an
+ * unknown gate id.
+ */
+export function isGateOpen(state: SimState, gateId: string): boolean {
+  const gate = state.level.gates.find((g) => g.id === gateId);
+  if (!gate) {
+    return false;
+  }
+  return gateIsOpen(state.level, state.echoes, state.loopStartTick, state.tick, gate);
 }
 
 /**
