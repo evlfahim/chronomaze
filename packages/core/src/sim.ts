@@ -159,12 +159,11 @@ export function tick(state: SimState, input: number): SimState {
   if (!MOVEMENT_ACTIONS.has(input)) {
     throw new SimError(`tick input must be a movement action, got ${input}`);
   }
-  // A failed run is frozen: further ticks are no-ops. A solved run is not
-  // frozen while its echo is still replaying: paradoxes resume the next loop.
+  // A failed run is frozen: further ticks are no-ops. A solved run is NOT
+  // frozen: the next tick resumes a fresh loop (the player is back at start
+  // with the echo history replaying), which is what makes multi-loop echo
+  // puzzles possible. Paradoxes and ordinary movement alike resume the loop.
   if (state.status === 'failed') {
-    return state;
-  }
-  if (state.status === 'solved' && !state.loopActive) {
     return state;
   }
 
@@ -180,7 +179,9 @@ export function tick(state: SimState, input: number): SimState {
     const blocked = isBlocked(level, state.x, state.y, dir.wall, tx, ty);
     if (!blocked) {
       // Echo-as-wall: if a replayed echo occupies the target cell on this
-      // tick, the move is a paradox collision, not a move.
+      // tick, the move is a paradox collision, not a move. The echo's
+      // loop-relative tick is `state.tick - loopStartTick` (the state's tick
+      // counter is the tick index within the current loop).
       if (echoOccupiesCell(state.echoes, state.loopStartTick, state.tick, tx, ty)) {
         paradox = true;
       } else {
@@ -257,8 +258,15 @@ export function tick(state: SimState, input: number): SimState {
  * loop's timeline, and fail the run if the budget is exhausted.
  *
  * If the run was solved (the previous loop completed), the paradox resumes a
- * fresh loop: the current loop's timeline restarts empty and the loop is
- * active again, so the echo history keeps replaying against the new loop.
+ * fresh loop: the current loop's timeline restarts with the paradox tick as
+ * its first entry, and the loop is active again, so the echo history keeps
+ * replaying against the new loop.
+ *
+ * Echo alignment: `loopStartTick` is set to `state.tick + 1` (the absolute
+ * tick of the tick AFTER the paradox tick), so the echo replay restarts from
+ * its tick-0 cell on the next tick. Walking the same path right after a
+ * paradox reset therefore collides with the echo's tick-0 cell again, exactly
+ * as the first loop did.
  */
 function applyParadox(state: SimState, input: number): SimState {
   const { level } = state;

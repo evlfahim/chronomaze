@@ -162,15 +162,22 @@ describe('tick: loop completion and budget accounting', () => {
     expect(state.currentLoop).toEqual([]);
   });
 
-  it('a solved run is frozen: further ticks are no-ops', () => {
+  it('a solved run resumes the next loop on the following tick', () => {
+    // Step 6 changed the semantics: a solved run is no longer frozen. The
+    // next tick resumes a fresh loop (status back to 'playing', loop active),
+    // so the echo history can be walked against. With no echo collision on
+    // this tick, the run simply continues.
     const level = openLevel(3, 1);
     let state = createGame(level, 1);
     state = tick(state, ACTION_RIGHT);
     state = tick(state, ACTION_RIGHT);
-    const frozen = state;
-    state = tick(state, ACTION_RIGHT);
-    expect(state).toBe(frozen); // identical reference: no-op
+    expect(state.status).toBe('solved');
     expect(state.tick).toBe(2);
+    state = tick(state, ACTION_IDLE); // resumes the next loop
+    expect(state.status).toBe('playing');
+    expect(state.tick).toBe(3);
+    expect(state.loopsRemaining).toBe(4); // budget untouched by resuming
+    expect(state.paradoxCount).toBe(0);
   });
 
   it('loop budget decrements per completed loop and can reach zero', () => {
@@ -188,15 +195,17 @@ describe('tick: loop completion and budget accounting', () => {
   });
 
   it('failed status is reachable when loopsRemaining hits zero', () => {
-    // Drive the state directly to the edge: loopsRemaining = 1, then a tick
-    // that does not solve must keep playing; a solve takes it to solved.
-    // We verify the accounting invariant: loopsRemaining = budget - loopsUsed.
+    // Drive the state to the edge: on a 4x1 corridor with budget 3, five
+    // RIGHTs solve loop 1 (budget 2), then the echo blocks the path and two
+    // more RIGHTs fire paradoxes (budget 0 -> failed). The accounting
+    // invariant is loopsRemaining = budget - loopsUsed - paradoxCount.
     const level = openLevel(4, 1, { loopBudget: 3, par: 2 });
     let state = createGame(level, 1);
     for (let i = 0; i < 5; i++) {
       state = tick(state, ACTION_RIGHT);
     }
-    expect(state.loopsRemaining).toBe(level.loopBudget - state.loopsUsed);
+    expect(state.status).toBe('failed');
+    expect(state.loopsRemaining).toBe(level.loopBudget - state.loopsUsed - state.paradoxCount);
   });
 });
 
