@@ -20,3 +20,16 @@ export function fnv1a(input: string): number {
   }
   return hash >>> 0;
 }
+
+export {
+  WALL_N,
+  WALL_E,
+  WALL_S,
+  WALL_W,
+  mulberry32,
+  generateMaze,
+  mazeHash,
+  serializeMaze,
+  deserializeMaze,
+} from './maze.js';
+export type { Maze, MazeOptions } from './maze.js';
