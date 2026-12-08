@@ -37,7 +37,7 @@ packages/core never imports DOM, window, or canvas, so it runs unchanged in Node
 
 ## Steps
 - [x] 1. Scaffold the npm-workspace monorepo with packages/core and packages/web, strict tsconfig, Vitest, ESLint, and a smoke test; verify with `npm test` and `npm run lint` both green.
-- [ ] 2. Implement the seeded RNG and deterministic maze generator (recursive backtracker plus braid pass) in packages/core/maze.ts with a stable maze hash; verify with a test asserting identical hashes across 100 seeds and different hashes for different seeds.
+- [x] 2. Implement the seeded RNG and deterministic maze generator (recursive backtracker plus braid pass) in packages/core/maze.ts with a stable maze hash; verify with a test asserting identical hashes across 100 seeds and different hashes for different seeds.
 - [ ] 3. Define the zod level schema (grid, walls, plates, gates, anchors, loop budget, par) and a loader that rejects malformed input; verify with tests that accept the bundled sample level and reject five malformed variants.
 - [ ] 4. Implement the pure echo recorder that captures per-tick occupancy and actions into a compact timeline with serialize/deserialize; verify with a round-trip test over 500 recorded ticks.
 - [ ] 5. Implement the deterministic simulation core in packages/core/sim.ts: tick(state, input) returning the next state with wall collision and loop-budget accounting; verify with a test asserting byte-identical state hashes across 50 seeds for the same input script.
