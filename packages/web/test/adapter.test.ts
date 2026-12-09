@@ -239,13 +239,12 @@ describe('UIAdapter keyboard integration', () => {
     adapter.handleKey(']');
     adapter.share();
     // The event stream is deterministic: every movement tick emits a
-    // movement-family event, the solve emits 'loop' + 'progress', and the
-    // rewind/restart/level/share tail is exact.
-    // The final tick emits 'move' then 'progress' (the solve is recorded
-    // before the movement event in the adapter's emit order).
+    // 'move' event, and the tick that completes the loop also emits
+    // 'progress' (the solve is recorded before the movement event in the
+    // adapter's emit order). The rewind/restart/level/share tail is exact.
     expect(events).toEqual([
       ...script.slice(0, -1).map(() => 'move'),
-      'move', 'progress', 'rewind', 'restart', 'level', 'share',
+      'progress', 'move', 'rewind', 'restart', 'level', 'share',
     ]);
   });
 

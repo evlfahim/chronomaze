@@ -23,6 +23,7 @@ import { loadLevel, LevelParseError } from '../dist/src/level.js';
 import type { Level } from '../dist/src/level.js';
 import { replaySolution, solveLevel } from '../dist/src/solver.js';
 import { generatedLevels } from '../dist/src/generated.js';
+import { PACK_SEED } from '../dist/src/hand-tuned.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const levelsDir = join(here, '..', 'levels');
@@ -42,6 +43,9 @@ function loadHandTuned(): Level[] {
 }
 
 function validate(level: Level, source: string): Report {
+  // The solver searches the authored level document directly; the real
+  // simulation core re-derives bundled-pack levels from the run seed
+  // (step 21), so the replay pins the pack to its canonical seed.
   const result = solveLevel(level);
   if (!result.solvable) {
     return { id: level.id, source, ok: false, detail: `UNSOLVABLE (${result.reason})` };
@@ -49,7 +53,7 @@ function validate(level: Level, source: string): Report {
   const minLoops = result.minLoops!;
   // Replay soundness: the solver's own script must reach 'solved' in the real
   // simulation core, and the replay must not exceed the loop budget.
-  const finalState = replaySolution(level, result.solution!);
+  const finalState = replaySolution(level, result.solution!, PACK_SEED);
   if (finalState.status !== 'solved') {
     return { id: level.id, source, ok: false, detail: 'replay did not solve' };
   }

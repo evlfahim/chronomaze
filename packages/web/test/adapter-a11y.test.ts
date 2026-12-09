@@ -6,7 +6,6 @@
 import { describe, expect, it } from 'vitest';
 import { solveLevel } from '@chronomaze/core';
 import { UIAdapter, MemoryStorage, PROGRESS_KEY, PREFS_KEY } from '../src/index.js';
-import type { SimState } from '@chronomaze/core';
 
 /** Movement action -> key name (for replaying solver scripts). */
 const KEY_BY_ACTION: Readonly<Record<number, string>> = {

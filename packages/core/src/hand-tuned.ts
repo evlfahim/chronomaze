@@ -203,3 +203,15 @@ export function buildHandTunedLevels(): Level[] {
     }),
   );
 }
+
+/**
+ * The canonical seed for the bundled level pack.
+ *
+ * Since step 21 the run seed shapes the maze for bundled-pack levels
+ * ('gen-NN' / 'hand-NN'): `createGame` re-derives the level from the seed.
+ * The shipped pack artifacts (packages/core/levels/*.json) and the pack
+ * validator therefore pin the pack to this seed, so the authored layouts and
+ * the machine-validated proofs stay exactly as designed. Hosts that want the
+ * "daily maze" use case simply rotate the seed per day.
+ */
+export const PACK_SEED = 0;

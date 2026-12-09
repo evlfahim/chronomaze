@@ -236,6 +236,13 @@ function isBundledLevelId(id: string): boolean {
  * `generateLevelFromSeed`, preserving the level's id, name, loop budget, and
  * par so the run stays tied to its pack entry. Custom levels pass through
  * unchanged.
+ *
+ * Identity fast path: when the level document is ALREADY the canonical
+ * seed-derived level for this seed (byte-identical walls/plates/gates/anchors),
+ * it passes through untouched. This keeps `createGame` idempotent for callers
+ * that pre-derive the level themselves (e.g. `generateLevelFromSeed` output
+ * fed straight into `createGame`), so solving and replaying such a level
+ * always operate on the same document.
  */
 function seedLevel(level: Level, seed: number): Level {
   if (!isBundledLevelId(level.id)) {
@@ -247,7 +254,24 @@ function seedLevel(level: Level, seed: number): Level {
     loopBudget: level.loopBudget,
     par: level.par,
   });
+  if (
+    sameLayout(seeded, level) &&
+    seeded.width === level.width &&
+    seeded.height === level.height
+  ) {
+    return level;
+  }
   return seeded;
+}
+
+/** Whether two level documents share the same interactive layout. */
+function sameLayout(a: Level, b: Level): boolean {
+  return (
+    JSON.stringify(a.walls) === JSON.stringify(b.walls) &&
+    JSON.stringify(a.plates) === JSON.stringify(b.plates) &&
+    JSON.stringify(a.gates) === JSON.stringify(b.gates) &&
+    JSON.stringify(a.anchors) === JSON.stringify(b.anchors)
+  );
 }
 
 /**
