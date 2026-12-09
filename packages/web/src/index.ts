@@ -6,5 +6,12 @@
  */
 export { CORE_VERSION, fnv1a } from '@chronomaze/core';
 
+export {
+  renderFrame,
+  DEFAULT_PALETTE,
+  RenderError,
+} from './renderer.js';
+export type { DrawContext, RenderOptions, Palette } from './renderer.js';
+
 /** Returns the web adapter version string. */
 export const WEB_VERSION = '0.1.0';
