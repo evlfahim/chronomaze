@@ -39,5 +39,37 @@ export {
 } from './share.js';
 export type { ShareInfo } from './share.js';
 
+export {
+  PALETTES,
+  PALETTE_IDS,
+  DEFAULT_MOTION,
+  SPEEDS,
+  MIN_SPEED,
+  MAX_SPEED,
+  DEFAULT_SPEED,
+  BASE_TICK_INTERVAL_MS,
+  speedToIntervalMs,
+  clampSpeed,
+  nextSpeed,
+  prevSpeed,
+} from './a11y.js';
+export type { PaletteId, MotionSettings } from './a11y.js';
+
+export {
+  PROGRESS_KEY,
+  PREFS_KEY,
+  DEFAULT_PREFERENCES,
+  recordCompletion,
+  getProgress,
+  loadProgress,
+  saveProgress,
+  clearProgress,
+  loadPreferences,
+  savePreferences,
+  clearPreferences,
+  MemoryStorage,
+} from './progress.js';
+export type { LevelProgress, ProgressMap, Preferences, StorageTarget } from './progress.js';
+
 /** Returns the web adapter version string. */
 export const WEB_VERSION = '0.1.0';

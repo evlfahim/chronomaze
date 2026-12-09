@@ -61,6 +61,12 @@ export interface RenderOptions {
   readonly proof?: SolveResult | null;
   /** Colorblind-safe palette (default). Overridable for theming. */
   readonly palette?: Palette;
+  /**
+   * Reduced motion: when true, echo trails and the current-loop trail are
+   * skipped so the frame never flickers. Static elements (maze, plates,
+   * gates, HUD) are unchanged.
+   */
+  readonly reducedMotion?: boolean;
 }
 
 /** Colorblind-safe palette (Okabe–Ito derived). */
@@ -200,20 +206,23 @@ export function renderFrame(
   }
 
   // 7. Echo trails: completed loops (oldest first) + the current loop.
-  state.echoes.forEach((echo, i) => {
-    ctx.fillStyle = palette.echoTrails[i % palette.echoTrails.length]!;
-    ctx.globalAlpha = 0.45;
-    for (const t of echo.ticks) {
-      ctx.fillRect(ox + t.x * cell + 6, oy + t.y * cell + 6, cell - 12, cell - 12);
+  // Skipped entirely in reduced-motion mode (no per-frame flicker).
+  if (!options.reducedMotion) {
+    state.echoes.forEach((echo, i) => {
+      ctx.fillStyle = palette.echoTrails[i % palette.echoTrails.length]!;
+      ctx.globalAlpha = 0.45;
+      for (const t of echo.ticks) {
+        ctx.fillRect(ox + t.x * cell + 6, oy + t.y * cell + 6, cell - 12, cell - 12);
+      }
+      ctx.globalAlpha = 1;
+    });
+    ctx.fillStyle = palette.player;
+    ctx.globalAlpha = 0.25;
+    for (const t of state.currentLoop) {
+      ctx.fillRect(ox + t.x * cell + 8, oy + t.y * cell + 8, cell - 16, cell - 16);
     }
     ctx.globalAlpha = 1;
-  });
-  ctx.fillStyle = palette.player;
-  ctx.globalAlpha = 0.25;
-  for (const t of state.currentLoop) {
-    ctx.fillRect(ox + t.x * cell + 8, oy + t.y * cell + 8, cell - 16, cell - 16);
   }
-  ctx.globalAlpha = 1;
 
   // 8. Walls: edge segments.
   ctx.strokeStyle = palette.wall;

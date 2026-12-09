@@ -8,7 +8,7 @@ export default tseslint.config(
     languageOptions: {
       parserOptions: {
         projectService: {
-          allowDefaultProject: ['packages/core/scripts/*.ts'],
+          allowDefaultProject: ['packages/core/scripts/*.ts', 'packages/web/scripts/*.ts'],
         },
         tsconfigRootDir: import.meta.dirname,
       },

@@ -211,12 +211,13 @@ describe('UIAdapter keyboard integration', () => {
     adapter.handleKey('ArrowRight');
     adapter.handleKey('ArrowRight');
     adapter.handleKey('ArrowRight');
+    // The 4th move completes hand-01, which also emits a 'progress' event.
     adapter.handleKey('z');
     adapter.handleKey('r');
     adapter.handleKey(']');
     adapter.share();
     expect(events).toEqual([
-      'move', 'move', 'move', 'move', 'rewind', 'restart', 'level', 'share',
+      'move', 'move', 'move', 'progress', 'move', 'rewind', 'restart', 'level', 'share',
     ]);
   });
 

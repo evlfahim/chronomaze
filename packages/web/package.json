@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Canvas renderer and UI adapter for ChronoMaze.",
   "scripts": {
-    "build": "tsc -b"
+    "build": "tsc -b",
+    "check:a11y": "tsc -p tsconfig.scripts.json && node scripts/check-a11y.ts"
   },
   "dependencies": {
     "@chronomaze/core": "*"

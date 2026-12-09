@@ -18,6 +18,9 @@
  *   Z                      rewind one loop (undo the last completed loop)
  *   R                      restart the run
  *   [ / ]                  previous / next level
+ *   - / =                  slower / faster playback speed (0.25x–4x)
+ *   M                      toggle reduced motion
+ *   P                      cycle colorblind-safe palette variant
  *   Enter                  confirm (no-op placeholder for future menus)
  *
  * Rewind semantics: the core's tick() is a pure function, so "rewind one
@@ -41,6 +44,24 @@ import {
 } from '@chronomaze/core';
 import type { Level, SimState } from '@chronomaze/core';
 import { buildShareQuery, parseShareQuery, ShareError } from './share.js';
+import {
+  clampSpeed,
+  DEFAULT_MOTION,
+  nextSpeed,
+  PALETTE_IDS,
+  prevSpeed,
+  speedToIntervalMs,
+} from './a11y.js';
+import type { MotionSettings, PaletteId } from './a11y.js';
+import {
+  DEFAULT_PREFERENCES,
+  loadPreferences,
+  loadProgress,
+  recordCompletion,
+  savePreferences,
+  saveProgress,
+} from './progress.js';
+import type { Preferences, ProgressMap, StorageTarget } from './progress.js';
 
 /** Error thrown when the adapter is driven with invalid input. */
 export class UIError extends Error {
@@ -85,7 +106,11 @@ export type UIEvent =
   | { readonly type: 'rewind'; readonly state: SimState }
   | { readonly type: 'restart'; readonly state: SimState }
   | { readonly type: 'level'; readonly state: SimState }
-  | { readonly type: 'share'; readonly url: string };
+  | { readonly type: 'share'; readonly url: string }
+  | { readonly type: 'speed'; readonly speed: number }
+  | { readonly type: 'motion'; readonly motion: MotionSettings }
+  | { readonly type: 'palette'; readonly palette: PaletteId }
+  | { readonly type: 'progress'; readonly progress: ProgressMap };
 
 /** UI adapter options. */
 export interface UIAdapterOptions {
@@ -97,6 +122,12 @@ export interface UIAdapterOptions {
   readonly seed?: number;
   /** Initial level id (default: first hand-tuned level). */
   readonly levelId?: string;
+  /**
+   * Persistence target (localStorage in the browser). When provided, the
+   * adapter loads/saves progress and accessibility preferences, and records
+   * completions automatically when a run is solved.
+   */
+  readonly storage?: StorageTarget;
   /** Event sink. */
   readonly onEvent?: (event: UIEvent) => void;
 }
@@ -124,6 +155,10 @@ const CONSUMED_KEYS: ReadonlySet<string> = new Set([
   'r',
   '[',
   ']',
+  '-',
+  '=',
+  'm',
+  'p',
 ]);
 
 /** Build the full level-select list: 12 hand-tuned + 20 generated. */
@@ -162,12 +197,29 @@ export class UIAdapter {
   private levelIndex: number;
   private readonly listener: (event: KeyEvent) => void;
   private attached = false;
+  private readonly storage: StorageTarget | undefined;
+  private progress: ProgressMap;
+  private prefs: Preferences;
+  private motion: MotionSettings;
+  private speed: number;
+  private paletteId: PaletteId;
 
   constructor(options: UIAdapterOptions = {}) {
     this.keys = options.keys;
     this.url = options.url;
     this.onEvent = options.onEvent;
     this.levels = levelList();
+    this.storage = options.storage;
+
+    // Load persisted progress and accessibility preferences (defaults when
+    // no storage target is attached or the stored data is corrupt).
+    this.progress = this.storage !== undefined ? loadProgress(this.storage) : {};
+    this.prefs = this.storage !== undefined ? loadPreferences(this.storage) : DEFAULT_PREFERENCES;
+    this.motion = { enabled: this.prefs.reducedMotion || DEFAULT_MOTION.enabled };
+    this.speed = clampSpeed(this.prefs.speed);
+    this.paletteId = PALETTE_IDS.includes(this.prefs.palette)
+      ? this.prefs.palette
+      : DEFAULT_PREFERENCES.palette;
 
     // Resolve the starting level: explicit id > URL share query > first level.
     let seed = options.seed ?? 0;
@@ -250,6 +302,18 @@ export class UIAdapter {
       case ']':
         this.selectLevel(this.levelIndex + 1);
         return true;
+      case '-':
+        this.setSpeed(prevSpeed(this.speed));
+        return true;
+      case '=':
+        this.setSpeed(nextSpeed(this.speed));
+        return true;
+      case 'm':
+        this.toggleReducedMotion();
+        return true;
+      case 'p':
+        this.cyclePalette();
+        return true;
       default:
         return CONSUMED_KEYS.has(lower) ? true : false;
     }
@@ -261,7 +325,12 @@ export class UIAdapter {
       // A failed run is frozen; the player must restart or rewind.
       return;
     }
+    const prev = this.state;
     this.state = tick(this.state, action);
+    // Record progress when a run transitions into 'solved'.
+    if (prev.status !== 'solved' && this.state.status === 'solved') {
+      this.recordSolved();
+    }
     this.onEvent?.({ type: 'move', state: this.state });
   }
 
@@ -334,5 +403,100 @@ export class UIAdapter {
     }
     this.onEvent?.({ type: 'share', url: `?${query}` });
     return query;
+  }
+
+  // ---------------------------------------------------------------------
+  // Accessibility: playback speed, reduced motion, palette, progress.
+  // ---------------------------------------------------------------------
+
+  /**
+   * Set the playback speed (clamped to 0.25–4). Persists when a storage
+   * target is attached. Returns the applied speed.
+   */
+  setSpeed(speed: number): number {
+    this.speed = clampSpeed(speed);
+    this.persistPrefs();
+    this.onEvent?.({ type: 'speed', speed: this.speed });
+    return this.speed;
+  }
+
+  /** The current playback speed multiplier. */
+  getSpeed(): number {
+    return this.speed;
+  }
+
+  /** Milliseconds between ticks at the current speed (for host tick loops). */
+  getTickIntervalMs(): number {
+    return speedToIntervalMs(this.speed);
+  }
+
+  /** Toggle reduced motion. Persists when a storage target is attached. */
+  toggleReducedMotion(): MotionSettings {
+    this.motion = { enabled: !this.motion.enabled };
+    this.persistPrefs();
+    this.onEvent?.({ type: 'motion', motion: this.motion });
+    return this.motion;
+  }
+
+  /** The current motion settings. */
+  getMotion(): MotionSettings {
+    return this.motion;
+  }
+
+  /** Cycle to the next colorblind-safe palette variant. Persists. */
+  cyclePalette(): PaletteId {
+    const idx = PALETTE_IDS.indexOf(this.paletteId);
+    this.paletteId = PALETTE_IDS[(idx + 1) % PALETTE_IDS.length]!;
+    this.persistPrefs();
+    this.onEvent?.({ type: 'palette', palette: this.paletteId });
+    return this.paletteId;
+  }
+
+  /** Set the palette variant by id. Throws UIError for unknown ids. */
+  setPalette(palette: PaletteId): void {
+    if (!PALETTE_IDS.includes(palette)) {
+      throw new UIError(`unknown palette id: ${palette}`);
+    }
+    this.paletteId = palette;
+    this.persistPrefs();
+    this.onEvent?.({ type: 'palette', palette });
+  }
+
+  /** The current palette variant id. */
+  getPalette(): PaletteId {
+    return this.paletteId;
+  }
+
+  /** The persisted progress map (empty when no storage is attached). */
+  getProgress(): ProgressMap {
+    return this.progress;
+  }
+
+  /** The current accessibility preferences snapshot. */
+  getPreferences(): Preferences {
+    return { palette: this.paletteId, reducedMotion: this.motion.enabled, speed: this.speed };
+  }
+
+  /**
+   * Record the current run as completed: loops used = loops spent so far,
+   * stars derived from the level's par (3 = at or under par, 2 = par + 1,
+   * 1 = deeper). Persists when a storage target is attached.
+   */
+  recordSolved(): void {
+    const loopsUsed = this.state.level.loopBudget - this.state.loopsRemaining;
+    const par = this.state.level.par;
+    const stars = loopsUsed <= par ? 3 : loopsUsed <= par + 1 ? 2 : 1;
+    this.progress = recordCompletion(this.progress, this.getLevelId(), loopsUsed, stars);
+    if (this.storage !== undefined) {
+      saveProgress(this.storage, this.progress);
+    }
+    this.onEvent?.({ type: 'progress', progress: this.progress });
+  }
+
+  /** Persist the current preferences snapshot (no-op without storage). */
+  private persistPrefs(): void {
+    if (this.storage !== undefined) {
+      savePreferences(this.storage, this.getPreferences());
+    }
   }
 }
