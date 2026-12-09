@@ -36,6 +36,7 @@
 
 import type { Level } from './level.js';
 import {
+  ACTION_IDLE,
   ACTION_UP,
   ACTION_RIGHT,
   ACTION_DOWN,
@@ -215,6 +216,14 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
    * cells aside) is adjacent to an echo or anchor cell that the player could
    * step into. Mirrors the reachability rules of `walkToGoal` but stops at
    * the first echo/anchor-adjacent cell instead of searching for the goal.
+   *
+   * Note: IDLE ticks are deliberately NOT part of this reachability check.
+   * A burn always resets the player to the loop's start cell, so waiting
+   * only ever changes which echo cells are "in the way" at the moment of
+   * the collision — and the layer BFS below already re-explores the same
+   * node at every subsequent layer, where the echoes have advanced. The
+   * burn transition is therefore still complete: any burn that requires
+   * waiting is discovered at a later layer instead of this one.
    */
   const burnAvailable = (node: LayerNode): boolean => {
     const startKey = node.y * level.width + node.x;
@@ -264,6 +273,12 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
    * goal-reaching result if found: the script that ends on the goal cell,
    * plus the per-tick cell timeline of that loop (which becomes the new
    * echo when the loop completes).
+   *
+   * The walk also supports IDLE ticks: the simulation core accepts
+   * ACTION_IDLE as a tick input, and waiting is essential for multi-echo
+   * puzzles (an echo must stand on its plate for K consecutive loop ticks
+   * before the gate opens, and the player must time its crossing to the
+   * overlap window of two cooperating echoes).
    *
    * Paradox collisions ARE explored here: stepping into an echo/anchor cell
    * fires a paradox, which (per the simulation core) resets the player to the
@@ -335,6 +350,14 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
     for (let lt = 0; lt < maxLoopTicks; lt++) {
       const next: WalkState[] = [];
       for (const ws of frontier) {
+        // IDLE: the simulation core accepts ACTION_IDLE as a tick input. The
+        // player stays put; echoes keep replaying, so waiting is how the
+        // player times its crossing to a gate's open window.
+        const idleKey = `${ws.cell}:${lt + 1}`;
+        if (!seen.has(idleKey)) {
+          seen.add(idleKey);
+          next.push({ cell: ws.cell, lt: lt + 1, burns: ws.burns, script: [...ws.script, ACTION_IDLE] });
+        }
         const cx = ws.cell % level.width;
         const cy = (ws.cell - cx) / level.width;
         for (let di = 0; di < 4; di++) {
@@ -402,35 +425,32 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
   };
 
   /**
-   * BFS over loop layers. Layer 0 = loop 1 in progress, no echoes. Each
-   * expansion either completes a loop (goal reached -> next layer with a new
-   * echo) or burns loops via paradoxes inside the loop (the walk explores
-   * paradox transitions itself, spending budget).
+   * BFS over loop layers. Layer 0 = loop 1 in progress, no echoes.
    *
-   * Multi-loop echo puzzles: the simulation model allows the player to reach
-   * the goal in an earlier loop (creating an echo), then use that echo in a
-   * later loop. The solver explores this by treating "goal reached" as a
-   * transition to the next layer with a new echo, rather than an immediate
-   * return. The search returns the FIRST time a layer's walk reaches the goal
-   * without passing through (i.e., the final loop).
-   *
-   * To support this, the solver explores two transitions per layer:
+   * Two transitions leave a layer:
    *  1. Goal pass-through: the walk reaches the goal, creating an echo. The
    *     search continues in the next layer with the new echo in history.
+   *     (In the simulation, reaching the goal marks the run solved but the
+   *     next tick resumes a fresh loop with the echo history replaying —
+   *     this is what makes multi-loop echo puzzles possible.)
    *  2. Paradox burn: the walk can't reach the goal, but can burn budget via
    *     paradox collisions. The search continues in the next layer with the
    *     same echo set.
    *
-   * The search returns `solved` when a layer's walk reaches the goal AND the
-   * walk is the final loop (i.e., the goal is reached and the run is solved).
-   * Since the BFS explores layers in order, the first time the goal is reached
-   * is the minimum number of loops.
+   * The search returns `solved` the first time a layer's walk reaches the
+   * goal: since layers are explored in order, that is the minimal loop count.
+   *
+   * Budget accounting: the simulation core decrements the budget on every
+   * loop completion (goal reached) AND every paradox. The search therefore
+   * tracks `budgetSpent` (loops completed + paradoxes burned so far) and
+   * refuses any transition that would push the total past the level's
+   * loopBudget.
    */
   let nodes = 0;
   let frontier: LayerNode[] = [
     { x: level.start.x, y: level.start.y, echoes: [], path: [] },
   ];
-  let budget = level.loopBudget;
+  let budgetSpent = 0;
   let loopsDone = 0;
 
   while (frontier.length > 0) {
@@ -442,18 +462,11 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
       nodes++;
       // Try to complete this loop: walk to the goal, spending paradox burns
       // out of the remaining budget as needed.
-      const goals = walkToGoal(node, budget, true);
+      const budgetLeft = level.loopBudget - budgetSpent;
+      const goals = walkToGoal(node, budgetLeft, true);
       if (goals !== null) {
-        // The goal is reachable this loop. In the simulation, reaching the
-        // goal completes the loop (creating an echo) and marks the run solved.
-        // The simulation resumes a fresh loop on the next tick.
-        //
-        // For the minimal-loop answer, we need to determine: is this the FINAL
-        // loop (the run is solved), or can we do better by passing through the
-        // goal and continuing?
-        //
-        // Since the BFS explores layers in order, the FIRST time the goal is
-        // reachable is the minimum number of loops. We return immediately.
+        // The goal is reachable this loop: the run is solved. Since the BFS
+        // explores layers in order, this is the minimal loop count.
         return {
           solvable: true,
           minLoops: loopsDone + 1,
@@ -466,16 +479,14 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
       // resets to start with the same echo set and decrements the budget.
       // A burn is available iff the player can actually step into an
       // echo/anchor cell from somewhere reachable this loop.
-      if (budget > 1) {
-        if (burnAvailable(node)) {
-          nextFrontier.push({
-            x: level.start.x,
-            y: level.start.y,
-            echoes: node.echoes,
-            path: node.path,
-          });
-          budget--;
-        }
+      if (budgetLeft > 1 && burnAvailable(node)) {
+        nextFrontier.push({
+          x: level.start.x,
+          y: level.start.y,
+          echoes: node.echoes,
+          path: node.path,
+        });
+        budgetSpent++;
       }
     }
     if (nextFrontier.length === 0) {
