@@ -210,13 +210,19 @@ describe('probe audit: hand-tuned pack integrity (failure 3, fixed in step 28)',
   });
 
   it('generated levels are solvable and replay to a solve at their canonical seed', () => {
+    // Generated levels are seed-derived: `createGame(level, seed)` re-derives
+    // the maze from the seed, so the solver must prove the GAME-DERIVED
+    // document (the one the simulation actually plays), not the authored one.
+    // This mirrors `validate-levels.ts`'s `gameLevelFor` wiring.
     for (const level of generatedLevels()) {
-      const result = solveLevel(level);
+      const seed = canonicalSeed(level);
+      const gameLevel = createGame(level, seed).level;
+      const result = solveLevel(gameLevel);
       expect(result.solvable, `${level.id} must be solvable`).toBe(true);
       expect(result.solution).not.toBeNull();
-      const final = replaySolution(level, result.solution!, canonicalSeed(level));
+      const final = replaySolution(gameLevel, result.solution!, seed);
       expect(final.status).toBe('solved');
-      expect(final.loopsUsed).toBeLessThanOrEqual(level.loopBudget);
+      expect(final.loopsUsed).toBeLessThanOrEqual(gameLevel.loopBudget);
     }
   });
 
@@ -311,9 +317,13 @@ describe('probe audit: paradox, budget, and rewind mechanics', () => {
 
   it('a failed run is frozen: further ticks are no-ops', () => {
     // Build a failed run: a level with budget 1 whose only goal completion
-    // exhausts the budget.
+    // exhausts the budget. Generated levels are seed-derived, so the solver
+    // must prove the GAME-DERIVED document (the one `createGame` plays) —
+    // otherwise the script is proved on a different maze than the one the
+    // simulation runs (same wiring as `validate-levels.ts`).
     const level = generateLevel(0);
-    const tiny: Level = { ...level, loopBudget: 1 };
+    const gameLevel = createGame(level, 0).level;
+    const tiny: Level = { ...gameLevel, loopBudget: 1 };
     const solved = solveLevel(tiny);
     expect(solved.solvable).toBe(true);
     let state = replay(tiny, solved.solution!, 0);

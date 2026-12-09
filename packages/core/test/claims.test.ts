@@ -107,15 +107,19 @@ describe('seed changes gameplay', () => {
     }
   });
 
-  it('different seeds on hand-tuned levels also produce different state hashes', () => {
-    // Hand-tuned levels are also seed-derived (step 21), so different seeds
-    // must produce different mazes.
+  it('hand-tuned levels keep their authored layout for any seed', () => {
+    // Step 28 refinement: hand-tuned levels are authored ASCII maps the maze
+    // generator cannot reproduce, so they are NOT seed-derived — `createGame`
+    // passes them through untouched for every seed (the seed still identifies
+    // the run for sharing). Only generated levels are seed-derived.
     const level = buildHandTunedLevels()[0]!;
     expect(level.id).toBe('hand-01');
 
     const stateA = createGame(level, 10);
     const stateB = createGame(level, 20);
-    expect(stateHash(stateA)).not.toBe(stateHash(stateB));
+    expect(stateHash(stateA)).toBe(stateHash(stateB));
+    expect(stateA.level.walls).toEqual(level.walls);
+    expect(stateB.level.walls).toEqual(level.walls);
   });
 
   it('the same seed on different bundled levels produces different state hashes', () => {

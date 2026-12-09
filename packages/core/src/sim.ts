@@ -227,14 +227,6 @@ export function createGame(level: Level, seed: number): SimState {
 }
 
 /**
- * Whether a level id belongs to the bundled pack (generated 'gen-NN' or
- * hand-tuned 'hand-NN').
- */
-function isBundledLevelId(id: string): boolean {
-  return /^gen-\d{2}$/.test(id) || /^hand-\d{2}$/.test(id);
-}
-
-/**
  * Whether a bundled-pack level id is seed-derived.
  *
  * Generated levels ('gen-NN') are pure seed derivations: the maze, plates,

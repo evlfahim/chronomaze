@@ -164,10 +164,15 @@ describe('createGame wires the seed into the maze', () => {
     expect(s1.level.walls).toEqual(authored.walls);
   });
 
-  it('hand-tuned pack levels are also seed-derived', () => {
+  it('hand-tuned pack levels keep their authored layout (not seed-derived)', () => {
+    // Step 28 refinement: only generated levels ('gen-NN') are seed-derived.
+    // Hand-tuned levels ('hand-NN') are authored ASCII maps the maze generator
+    // cannot reproduce, so `createGame` passes them through untouched for
+    // every seed — the seed still identifies the run for sharing.
     const s1 = createGame(generateLevelFromSeed(5, { id: 'hand-99', name: 'X' }), 1);
     const s2 = createGame(generateLevelFromSeed(5, { id: 'hand-99', name: 'X' }), 2);
-    expect(mazeHash(levelAsMaze(s1.level))).not.toBe(mazeHash(levelAsMaze(s2.level)));
+    expect(mazeHash(levelAsMaze(s1.level))).toBe(mazeHash(levelAsMaze(s2.level)));
+    expect(s1.level.walls).toEqual(s2.level.walls);
   });
 
   it('seeded runs are fully deterministic end to end', () => {

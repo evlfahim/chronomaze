@@ -40,9 +40,20 @@ npm run build        # build core then web
 npm run validate:levels   # solver-validate all 32 levels (12 hand-tuned + 20 generated)
 npm run check:a11y   # accessibility audit (zero violations required)
 npm run docs:check   # verify this README: no truncated sections, all commands exist
+npx vitest run packages/core/test/probe.test.ts   # probe audit: advertised behaviors as assertions
 ```
 
 Tests create no persistent artifacts; build output goes to `dist/` (gitignored).
+
+### CI
+
+`.github/workflows/ci.yml` runs the full verification pipeline on every push
+and pull request: typecheck, lint, the full test suite, the probe audit suite
+(`packages/core/test/probe.test.ts` — the advertised behaviors asserted as
+executable checks: seed changes gameplay, serialize/restore round-trip
+fidelity, hand-tuned pack integrity, paradox/budget mechanics, share-URL
+fidelity), level-pack validation (32/32 solvable and within par), the
+accessibility audit, and the docs check.
 
 ### Controls
 

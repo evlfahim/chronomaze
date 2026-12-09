@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit + integration tests
+        run: npm test
+
+      # The probe audit suite (packages/core/test/probe.test.ts) asserts the
+      # advertised behaviors as executable checks: seed changes gameplay,
+      # serialize/restore round-trip fidelity, hand-tuned pack integrity,
+      # paradox/budget mechanics, and share-URL fidelity. It runs as part of
+      # `npm test`, but is also run explicitly here so a regression in the
+      # advertised behaviors fails CI with a clearly labeled step.
+      - name: Probe audit (advertised behaviors)
+        run: npx vitest run packages/core/test/probe.test.ts
+
+      - name: Validate level pack (32/32 solvable and within par)
+        run: npm run validate:levels
+
+      - name: Accessibility check
+        run: npm run check:a11y
+
+      - name: Docs check
+        run: npm run docs:check
