@@ -1,0 +1,26 @@
+{
+  "id": "hand-01",
+  "name": "First Steps",
+  "width": 5,
+  "height": 1,
+  "walls": [
+    13,
+    5,
+    5,
+    5,
+    7
+  ],
+  "start": {
+    "x": 0,
+    "y": 0
+  },
+  "goal": {
+    "x": 4,
+    "y": 0
+  },
+  "plates": [],
+  "gates": [],
+  "anchors": [],
+  "loopBudget": 3,
+  "par": 1
+}

@@ -1,0 +1,43 @@
+{
+  "id": "hand-04",
+  "name": "Anchor's Weight",
+  "width": 5,
+  "height": 3,
+  "walls": [
+    9,
+    5,
+    1,
+    5,
+    3,
+    8,
+    5,
+    0,
+    5,
+    2,
+    12,
+    5,
+    4,
+    5,
+    6
+  ],
+  "start": {
+    "x": 0,
+    "y": 0
+  },
+  "goal": {
+    "x": 4,
+    "y": 0
+  },
+  "plates": [],
+  "gates": [],
+  "anchors": [
+    {
+      "at": {
+        "x": 2,
+        "y": 0
+      }
+    }
+  ],
+  "loopBudget": 4,
+  "par": 1
+}

@@ -11,7 +11,8 @@
     "build": "npm run build -w @chronomaze/core && npm run build -w @chronomaze/web",
     "test": "vitest run",
     "lint": "eslint .",
-    "typecheck": "tsc -b packages/core packages/web"
+    "typecheck": "tsc -b packages/core packages/web",
+    "validate:levels": "npm run build -w @chronomaze/core && node packages/core/scripts/validate-levels.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

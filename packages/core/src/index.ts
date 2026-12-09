@@ -68,5 +68,11 @@ export {
 } from './sim.js';
 export type { SimState, SimStatus, AnchorEcho } from './sim.js';
 
+export {
+  GENERATED_LEVEL_COUNT,
+  generateLevel,
+  generatedLevels,
+} from './generated.js';
+
 export { solveLevel, replaySolution } from './solver.js';
 export type { SolveResult, SolutionLoop, SolveOptions } from './solver.js';
