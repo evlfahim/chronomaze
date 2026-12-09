@@ -16,14 +16,12 @@ import {
   ACTION_DOWN,
   HAND_TUNED_LEVELS,
   compileLevel,
-  solveLevel,
 } from '@chronomaze/core';
 import type { Level } from '@chronomaze/core';
 import { APIError, ChronoMazeAPI, resolveLevel } from '../src/api.js';
 
 /** Build a tiny open 3x3 level: start (0,0), goal (2,2), no obstacles. */
 function openLevel(): Level {
-  const spec = HAND_TUNED_LEVELS[0]!;
   return compileLevel(
     ['S  ', '   ', '  G'],
     { id: 'api-test', name: 'API test', loopBudget: 3, par: 1 },
@@ -44,7 +42,9 @@ describe('ChronoMazeAPI (Node-only, no jsdom)', () => {
       { id: 'api-200', name: '200 ticks', loopBudget: 3, par: 1 },
     );
     const api = ChronoMazeAPI.createGame(level, { seed: 42 });
-    const script = [ACTION_RIGHT, ACTION_RIGHT, ACTION_DOWN, ACTION_DOWN];
+    // RIGHT, DOWN, LEFT, UP cycles in the 2x2 area around (0,0)-(1,1),
+    // never reaching the goal at (4,4).
+    const script = [ACTION_RIGHT, ACTION_DOWN, ACTION_LEFT, ACTION_UP];
     const hashes: string[] = [];
     for (let i = 0; i < 200; i++) {
       api.setInput(script[i % script.length]!);
