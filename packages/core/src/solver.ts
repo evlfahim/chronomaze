@@ -120,7 +120,15 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
   // Precompute, per gate, the plate-id membership for fast open checks.
   const gatePlateSets = level.gates.map((g) => new Set(g.plates));
 
-  /** Whether a gate is open at loop tick `lt` given echo cell lists. */
+  /**
+   * Whether a gate is open at loop tick `lt` given echo cell lists.
+   *
+   * Mirrors `gateIsOpen` in the simulation core: each holder (completed echo
+   * or frozen anchor) contributes at most one plate — the plate it stands on
+   * for K consecutive ticks ending at `lt`. An 'all'-mode gate is open only
+   * when EVERY linked plate is held, which (since each holder contributes at
+   * most one plate) requires distinct holders per plate.
+   */
   const gateOpen = (gateIdx: number, echoes: readonly SolverEcho[], lt: number): boolean => {
     const gate = level.gates[gateIdx]!;
     const members = gatePlateSets[gateIdx]!;
@@ -164,7 +172,13 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
       }
     }
     if (mode === 'all') {
-      return heldPlates.size === gate.plates.length;
+      // Every linked plate must be held (each by a distinct holder).
+      for (const pid of gate.plates) {
+        if (!heldPlates.has(pid)) {
+          return false;
+        }
+      }
+      return true;
     }
     return heldPlates.size > 0;
   };
@@ -262,6 +276,15 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
    * Reaching the goal is ALSO not a dead end: the run is marked solved, but
    * the simulation resumes a fresh loop on the next tick with the new echo
    * in history. So the goal is a transition to the next loop layer.
+   *
+   * When `stopAtGoal` is true the walk halts at the first goal-reaching
+   * state (the minimal-loop semantics: the first loop in which the goal is
+   * reachable solves the run). When false, the walk continues past the goal
+   * and returns EVERY goal-reaching state found, each with its own echo
+   * timeline — the multi-loop exploration needs all of them, because a
+   * loop's echo is recorded from the loop's full timeline (including any
+   * idle ticks after the goal tick), and a later loop may need a different
+   * goal-reaching variant to avoid colliding with earlier echoes.
    */
   interface GoalResult {
     /** The movement script that ends on the goal cell. */
@@ -288,7 +311,11 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
     return cells;
   };
 
-  const walkToGoal = (node: LayerNode, budgetLeft: number): GoalResult | null => {
+  const walkToGoal = (
+    node: LayerNode,
+    budgetLeft: number,
+    stopAtGoal: boolean,
+  ): GoalResult[] | null => {
     const startKey = node.y * level.width + node.x;
 
     interface WalkState {
@@ -303,6 +330,7 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
     // Dedup on (cell, loop tick): a paradox reset returns to the start cell,
     // but at a later loop tick, so it is a distinct state and progress.
     const seen = new Set<string>([`${startKey}:0`]);
+    const results: GoalResult[] = [];
 
     for (let lt = 0; lt < maxLoopTicks; lt++) {
       const next: WalkState[] = [];
@@ -348,10 +376,14 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
           // the next loop layer, with this loop's path recorded as a new
           // echo. (This is what makes multi-loop echo puzzles possible.)
           if (tx === level.goal.x && ty === level.goal.y) {
-            return {
+            results.push({
               goalScript: script,
               nextEcho: { cells: scriptCells(ws, MOVEMENT_ACTIONS[di]!) },
-            };
+            });
+            if (stopAtGoal) {
+              return results;
+            }
+            continue; // Multi-loop mode: keep exploring past the goal.
           }
           const key = `${ty * level.width + tx}:${lt}`;
           if (seen.has(key)) {
@@ -363,10 +395,10 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
       }
       frontier = next;
       if (frontier.length === 0) {
-        return null;
+        break;
       }
     }
-    return null;
+    return results.length > 0 ? results : null;
   };
 
   /**
@@ -410,8 +442,8 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
       nodes++;
       // Try to complete this loop: walk to the goal, spending paradox burns
       // out of the remaining budget as needed.
-      const goal = walkToGoal(node, budget);
-      if (goal !== null) {
+      const goals = walkToGoal(node, budget, true);
+      if (goals !== null) {
         // The goal is reachable this loop. In the simulation, reaching the
         // goal completes the loop (creating an echo) and marks the run solved.
         // The simulation resumes a fresh loop on the next tick.
@@ -425,7 +457,7 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
         return {
           solvable: true,
           minLoops: loopsDone + 1,
-          solution: [...node.path, { script: goal.goalScript }],
+          solution: [...node.path, { script: goals[0]!.goalScript }],
           reason: 'solved',
         };
       }
