@@ -13,5 +13,31 @@ export {
 } from './renderer.js';
 export type { DrawContext, RenderOptions, Palette } from './renderer.js';
 
+export {
+  UIAdapter,
+  UIError,
+  levelList,
+} from './adapter.js';
+export type {
+  UIAdapterOptions,
+  UIEvent,
+  KeyEvent,
+  KeySource,
+  UrlTarget,
+  LevelEntry,
+} from './adapter.js';
+
+export {
+  SEED_LENGTH,
+  ShareError,
+  encodeSeed,
+  decodeSeed,
+  buildShareQuery,
+  parseShareQuery,
+  resolveLevel,
+  isKnownLevelId,
+} from './share.js';
+export type { ShareInfo } from './share.js';
+
 /** Returns the web adapter version string. */
 export const WEB_VERSION = '0.1.0';
