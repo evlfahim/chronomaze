@@ -13,7 +13,8 @@
     "lint": "eslint .",
     "typecheck": "tsc -b packages/core packages/web && tsc -p packages/core/tsconfig.scripts.json && tsc -p packages/web/tsconfig.scripts.json",
     "validate:levels": "npm run build -w @chronomaze/core && node packages/core/scripts/validate-levels.ts",
-    "check:a11y": "npm run build -w @chronomaze/web && npm run check:a11y -w @chronomaze/web"
+    "check:a11y": "npm run build -w @chronomaze/web && npm run check:a11y -w @chronomaze/web",
+    "docs:check": "node scripts/docs-check.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
