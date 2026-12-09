@@ -88,7 +88,7 @@ export function parseShareQuery(query: string): ShareInfo {
  * (the UI adapter owns the ASCII source), so this function throws a
  * ShareError for them; use `isKnownLevelId` to check membership first.
  */
-export function resolveLevel(levelId: string): Level {
+export function resolveLevelById(levelId: string): Level {
   if (isKnownLevelId(levelId)) {
     const gen = /^gen-(\d{2})$/.exec(levelId);
     if (gen) {

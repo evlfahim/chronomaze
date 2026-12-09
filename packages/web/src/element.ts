@@ -50,9 +50,11 @@ export function defineChronoMazeElement(): CustomElementConstructor {
     throw new APIError('custom element registration requires a DOM environment');
   }
   if (registry.get('chrono-maze') === undefined) {
-    const Base =
-      (globalThis as { HTMLElement?: { new (): unknown } }).HTMLElement ??
-      (class {} as { new (): unknown });
+    const HTMLElementCtor = (globalThis as { HTMLElement?: { new (): object } }).HTMLElement;
+    if (HTMLElementCtor === undefined) {
+      throw new APIError('chrono-maze element requires a DOM environment');
+    }
+    const Base = HTMLElementCtor;
     registry.define('chrono-maze', buildElementClass(Base));
   }
   const ctor = registry.get('chrono-maze');
@@ -67,7 +69,10 @@ export function defineChronoMazeElement(): CustomElementConstructor {
  * class in DOM-less environments. The returned class implements the
  * ChronoMazeElementHost interface below.
  */
-function buildElementClass(Base: { new (): unknown }): CustomElementConstructor {
+function buildElementClass(Base: { new (): object }): CustomElementConstructor {
+  // The base class is opaque (HTMLElement in the browser, a plain class in
+  // DOM-less environments), so the returned class is cast through unknown to
+  // satisfy CustomElementConstructor's HTMLElement requirements.
   return class ChronoMazeElement extends Base implements ChronoMazeElementHost {
     private game: ChronoMazeAPI | null = null;
     private timer: ReturnType<typeof setInterval> | null = null;
@@ -186,7 +191,7 @@ function buildElementClass(Base: { new (): unknown }): CustomElementConstructor 
       const options: RenderOptions = { cellSize, palette: DEFAULT_PALETTE };
       renderFrame(ctx, state, options);
     }
-  };
+  } as unknown as CustomElementConstructor;
 }
 
 /** The public surface of the `<chrono-maze>` element (for hosts + tests). */

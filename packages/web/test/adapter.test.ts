@@ -26,7 +26,7 @@ import {
   encodeSeed,
   isKnownLevelId,
   parseShareQuery,
-  resolveLevel,
+  resolveLevelById,
 } from '../src/share.js';
 
 /** A stub key source that records listeners and dispatches synthetic events. */
@@ -306,11 +306,11 @@ describe('URL-encoded seed sharing', () => {
     expect(adapter.getLevelId()).toBe('hand-01');
   });
 
-  it('resolveLevel builds generated levels and validates ids', () => {
-    const level = resolveLevel('gen-01');
+  it('resolveLevelById builds generated levels and validates ids', () => {
+    const level = resolveLevelById('gen-01');
     expect(level.id).toBe('gen-01');
-    expect(() => resolveLevel('gen-99')).toThrow(ShareError);
-    expect(() => resolveLevel('hand-01')).toThrow(ShareError); // host-compiled
+    expect(() => resolveLevelById('gen-99')).toThrow(ShareError);
+    expect(() => resolveLevelById('hand-01')).toThrow(ShareError); // host-compiled
     expect(isKnownLevelId('hand-12')).toBe(true);
     expect(isKnownLevelId('hand-13')).toBe(false);
     expect(isKnownLevelId('gen-20')).toBe(true);

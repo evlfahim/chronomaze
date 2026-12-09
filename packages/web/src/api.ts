@@ -19,15 +19,12 @@ import {
   ACTION_RIGHT,
   ACTION_UP,
   ACTION_DOWN,
-  ACTION_PARADOX,
-  ACTION_SOLVED,
   createGame,
   tick,
   stateHash,
   serializeTimeline,
   deserializeTimeline,
   solveLevel,
-  replaySolution,
   HAND_TUNED_LEVELS,
   GENERATED_LEVEL_COUNT,
   compileLevel,
@@ -161,7 +158,7 @@ export function resolveLevel(level: Level | string | undefined): Level {
   // Otherwise treat the string as level JSON.
   try {
     return loadLevelFromJSON(level);
-  } catch (e) {
+  } catch {
     throw new APIError(`unknown level id or malformed level JSON: ${level.slice(0, 40)}`);
   }
 }

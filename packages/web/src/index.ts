@@ -34,7 +34,7 @@ export {
   decodeSeed,
   buildShareQuery,
   parseShareQuery,
-  resolveLevel,
+  resolveLevelById,
   isKnownLevelId,
 } from './share.js';
 export type { ShareInfo } from './share.js';
