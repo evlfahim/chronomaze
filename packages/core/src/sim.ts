@@ -47,6 +47,7 @@
  */
 
 import { WALL_N, WALL_E, WALL_S, WALL_W } from './maze.js';
+import { loadLevel } from './level.js';
 import type { Level } from './level.js';
 import { generateLevelFromSeed } from './seeded.js';
 import {
@@ -57,6 +58,8 @@ import {
   ACTION_LEFT,
   ACTION_PARADOX,
   ACTION_SOLVED,
+  deserializeTimeline,
+  serializeTimeline,
   type EchoTick,
   type EchoTimeline,
 } from './echo.js';
@@ -700,4 +703,119 @@ function fnv1aHex(input: string): string {
     hash = Math.imul(hash, 0x01000193);
   }
   return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * A complete, lossless snapshot of a simulation state (step 24).
+ *
+ * Captures EVERY field that shapes gameplay: the tick counter, player
+ * position, loop budget (loopsUsed / loopsRemaining), lifecycle status, last
+ * action, completed echo timelines, the loop currently in progress, the
+ * current loop's start tick and active flag, and the paradox counter.
+ *
+ * Anchor freezes are level-authored (they live in `level.anchors`), and gate
+ * open/closed state is a pure function of (level, echoes, loopStartTick,
+ * tick) — so the level document plus these fields fully determine the state.
+ * The level travels with the snapshot (embedded as a plain object) so
+ * `restoreState` works for custom levels that are not part of the bundled
+ * pack.
+ */
+export interface StateSnapshot {
+  /** Snapshot format version. */
+  readonly v: 1;
+  /** Run seed. */
+  readonly seed: number;
+  /** The full level document (plain object, schema-validated on restore). */
+  readonly level: unknown;
+  /** Total ticks elapsed since the run started. */
+  readonly tick: number;
+  /** Player x coordinate. */
+  readonly x: number;
+  /** Player y coordinate. */
+  readonly y: number;
+  /** Number of completed loops. */
+  readonly loopsUsed: number;
+  /** Loops remaining before the run fails. */
+  readonly loopsRemaining: number;
+  /** Lifecycle status. */
+  readonly status: SimStatus;
+  /** The action code applied on the most recent tick. */
+  readonly lastAction: number;
+  /** Completed echo timelines (oldest first), compactly serialized. */
+  readonly echoes: readonly string[];
+  /** The loop currently in progress, compactly serialized (may be empty). */
+  readonly currentLoop: string;
+  /** Absolute tick at which the current loop started. */
+  readonly loopStartTick: number;
+  /** Whether the current loop is still in progress. */
+  readonly loopActive: boolean;
+  /** Paradox collisions fired so far. */
+  readonly paradoxCount: number;
+}
+
+/**
+ * Serialize a simulation state into a complete, lossless snapshot.
+ *
+ * The result is plain JSON data: every gameplay-relevant field is captured,
+ * and `restoreState(snapshot)` rebuilds a state whose `stateHash` is
+ * byte-identical to this one's.
+ */
+export function serializeState(state: SimState): StateSnapshot {
+  return {
+    v: 1,
+    seed: state.seed,
+    level: state.level,
+    tick: state.tick,
+    x: state.x,
+    y: state.y,
+    loopsUsed: state.loopsUsed,
+    loopsRemaining: state.loopsRemaining,
+    status: state.status,
+    lastAction: state.lastAction,
+    echoes: state.echoes.map((echo) => serializeTimeline(echo)),
+    currentLoop: serializeTimeline({
+      width: state.level.width,
+      height: state.level.height,
+      ticks: state.currentLoop,
+    }),
+    loopStartTick: state.loopStartTick,
+    loopActive: state.loopActive,
+    paradoxCount: state.paradoxCount,
+  };
+}
+
+/**
+ * Restore a simulation state from a snapshot produced by `serializeState`.
+ *
+ * The restored state is byte-identical to the original: `stateHash` matches,
+ * and driving both with the same input script keeps them in lockstep. The
+ * level document is schema-validated on restore; echo timelines are
+ * deserialized losslessly.
+ */
+export function restoreState(snapshot: StateSnapshot): SimState {
+  if (snapshot === null || typeof snapshot !== 'object' || snapshot.v !== 1) {
+    throw new SimError('state snapshot must be a v1 snapshot object');
+  }
+  const level = loadLevel(snapshot.level);
+  const echoes = snapshot.echoes.map((text) => deserializeTimeline(text));
+  const currentLoop = deserializeTimeline(snapshot.currentLoop).ticks;
+  if (!Number.isInteger(snapshot.seed)) {
+    throw new SimError(`snapshot seed must be an integer, got ${snapshot.seed}`);
+  }
+  return {
+    level,
+    seed: snapshot.seed >>> 0,
+    tick: snapshot.tick,
+    x: snapshot.x,
+    y: snapshot.y,
+    loopsUsed: snapshot.loopsUsed,
+    loopsRemaining: snapshot.loopsRemaining,
+    status: snapshot.status,
+    lastAction: snapshot.lastAction,
+    echoes,
+    currentLoop,
+    loopStartTick: snapshot.loopStartTick,
+    loopActive: snapshot.loopActive,
+    paradoxCount: snapshot.paradoxCount,
+  };
 }

@@ -60,13 +60,15 @@ export {
   createGame,
   tick,
   stateHash,
+  serializeState,
+  restoreState,
   gateIsOpen,
   isGateOpen,
   makeAnchorEcho,
   anchorEchoes,
   SimError,
 } from './sim.js';
-export type { SimState, SimStatus, AnchorEcho } from './sim.js';
+export type { SimState, SimStatus, AnchorEcho, StateSnapshot } from './sim.js';
 
 export {
   GENERATED_LEVEL_COUNT,

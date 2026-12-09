@@ -148,7 +148,7 @@ describe('ChronoMazeAPI (Node-only, no jsdom)', () => {
 
     const snapshot = api.serialize();
     expect(snapshot.seed).toBe(7);
-    expect(snapshot.levelId).toBe('api-test');
+    expect((snapshot.level as { id: string }).id).toBe('api-test');
     expect(snapshot.echoes.length).toBe(1);
 
     const restored = ChronoMazeAPI.restore(snapshot);

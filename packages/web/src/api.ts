@@ -22,8 +22,8 @@ import {
   createGame,
   tick,
   stateHash,
-  serializeTimeline,
-  deserializeTimeline,
+  serializeState,
+  restoreState,
   solveLevel,
   HAND_TUNED_LEVELS,
   GENERATED_LEVEL_COUNT,
@@ -33,7 +33,7 @@ import {
   gateIsOpen,
   anchorEchoes,
 } from '@chronomaze/core';
-import type { Level, SimState, SolveResult, SolutionLoop } from '@chronomaze/core';
+import type { Level, SimState, SolveResult, SolutionLoop, StateSnapshot } from '@chronomaze/core';
 
 /** Error thrown when the plugin API is driven with invalid input. */
 export class APIError extends Error {
@@ -87,30 +87,21 @@ export interface CreateGameOptions {
   readonly level?: Level | string;
 }
 
-/** A compact, shareable snapshot of a run. */
-export interface RunSnapshot {
-  /** Run seed. */
-  readonly seed: number;
-  /** Level id. */
-  readonly levelId: string;
-  /**
-   * The full level document, embedded so `restore()` works for custom levels
-   * that are not part of the bundled pack.
-   */
-  readonly level?: Level;
-  /** Total ticks elapsed. */
-  readonly tick: number;
-  /** Completed loops. */
-  readonly loopsUsed: number;
-  /** Loops remaining. */
-  readonly loopsRemaining: number;
-  /** Lifecycle status. */
-  readonly status: SimState['status'];
-  /** Paradox collisions so far. */
-  readonly paradoxCount: number;
-  /** Completed echo timelines, compactly serialized (oldest first). */
-  readonly echoes: readonly string[];
-}
+/**
+ * A compact, shareable snapshot of a run (step 24: complete-state capture).
+ *
+ * The snapshot is a plain JSON object produced by the core's
+ * `serializeState` / `restoreState`: it captures the tick counter, player
+ * position, loop budget, lifecycle status, last action, completed echo
+ * timelines, the loop in progress, the loop start tick / active flag, and the
+ * paradox counter — plus the full level document (embedded so `restore()`
+ * works for custom levels that are not part of the bundled pack).
+ *
+ * Anchor freezes live in the embedded level document, and gate open/closed
+ * state is a pure function of (level, echoes, loopStartTick, tick), so a
+ * restored run is byte-identical: `stateHash` matches the original run's.
+ */
+export type RunSnapshot = StateSnapshot;
 
 /** Movement action codes accepted by `setInput`. */
 const MOVEMENT_ACTIONS: ReadonlySet<number> = new Set([
@@ -326,43 +317,24 @@ export class ChronoMazeAPI {
   }
 
   /**
-   * Serialize the run into a compact, shareable snapshot: seed + level id +
-   * the compactly serialized echo timelines. The level document itself is
-   * embedded so `restore()` works for custom levels too.
+   * Serialize the run into a compact, shareable snapshot: seed + the full
+   * level document + every gameplay-relevant field (tick counter, position,
+   * loop budget, status, echo timelines, loop in progress, loop start tick /
+   * active flag, paradox counter). The level document is embedded so
+   * `restore()` works for custom levels too.
    */
   serialize(): RunSnapshot {
-    return {
-      seed: this.state.seed,
-      levelId: this.state.level.id,
-      level: this.state.level,
-      tick: this.state.tick,
-      loopsUsed: this.state.loopsUsed,
-      loopsRemaining: this.state.loopsRemaining,
-      status: this.state.status,
-      paradoxCount: this.state.paradoxCount,
-      echoes: this.state.echoes.map((echo) => serializeTimeline(echo)),
-    };
+    return serializeState(this.state);
   }
 
   /**
-   * Restore a run from a snapshot produced by `serialize()`. The embedded
-   * level document and the echo timelines are deserialized losslessly.
+   * Restore a run from a snapshot produced by `serialize()`. The restored
+   * state is byte-identical to the original: `stateHash` matches, and driving
+   * both with the same input script keeps them in lockstep.
    */
   static restore(snapshot: RunSnapshot): ChronoMazeAPI {
-    const level = snapshot.level !== undefined ? resolveLevel(snapshot.level) : resolveLevel(snapshot.levelId);
-    const api = ChronoMazeAPI.createGame(level, { seed: snapshot.seed });
-    const echoes = snapshot.echoes.map((text) => deserializeTimeline(text));
-    api.state = {
-      ...api.state,
-      echoes,
-      tick: snapshot.tick,
-      loopsUsed: snapshot.loopsUsed,
-      loopsRemaining: snapshot.loopsRemaining,
-      status: snapshot.status,
-      paradoxCount: snapshot.paradoxCount,
-      loopStartTick: snapshot.tick + 1,
-    };
-    api.syncGateState();
+    const state = restoreState(snapshot as StateSnapshot);
+    const api = new ChronoMazeAPI(state);
     return api;
   }
 
