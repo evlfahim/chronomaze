@@ -25,7 +25,13 @@ import {
   ACTION_LEFT,
   ACTION_UP,
   HAND_TUNED_LEVELS,
+  buildHandTunedLevels,
   compileLevel,
+  bundledLevelSeed,
+  generatedLevels,
+  replaySolution,
+  GENERATED_BASE_SEED,
+  PACK_SEED,
 } from '../src/index.js';
 import type { Level } from '../src/index.js';
 import { generateMaze } from '../src/maze.js';
@@ -188,5 +194,85 @@ describe('seeded maze generation primitives', () => {
     const m1 = generateMaze(9, 9, 11);
     const m2 = generateMaze(9, 9, 22);
     expect(mazeHash(m1)).not.toBe(mazeHash(m2));
+  });
+});
+
+describe('seed-to-maze derivation consistency (step 22)', () => {
+  /**
+   * The solver pipeline (validate-levels.ts) and the game pipeline
+   * (createGame) must agree on the maze for every bundled-pack level.
+   *
+   * Since step 21 the validator solves the SEED-DERIVED level document —
+   * the one `createGame(level, bundledLevelSeed(id))` actually plays — and
+   * replays the proof with that same seed. So "the level document" in the
+   * consistency sense is the derived document, and these tests lock the
+   * properties that make the two pipelines provably agree:
+   *
+   *  1. The derived document is a fixed point of `createGame` (the
+   *     derivation is stable and idempotent).
+   *  2. The initial state's maze hash equals the derived document's maze
+   *     hash (the maze the solver proved on).
+   *  3. The solver's proof (solvable + minimal loop count) transfers from
+   *     the authored/generated document to the derived document.
+   *  4. Replaying the solver's proof on the derived document with the
+   *     canonical seed reaches 'solved' — exactly what validate-levels.ts
+   *     enforces for the whole pack.
+   */
+  it('createGame + canonical seed: derived doc is a fixed point and the state maze matches it', () => {
+    const pack: Level[] = [...buildHandTunedLevels(), ...generatedLevels()];
+    expect(pack).toHaveLength(32);
+    for (const level of pack) {
+      const seed = bundledLevelSeed(level.id);
+      expect(seed, `bundled level ${level.id} must have a canonical seed`).toBeDefined();
+      const state = createGame(level, seed!);
+      // The state's level IS the derived document the solver proved on.
+      const derived = state.level;
+      // Fixed point: re-deriving from the derived document is a no-op.
+      const derived2 = createGame(derived, seed!).level;
+      expect(derived2.walls).toEqual(derived.walls);
+      expect(derived2.plates).toEqual(derived.plates);
+      expect(derived2.gates).toEqual(derived.gates);
+      expect(derived2.anchors).toEqual(derived.anchors);
+      // The initial state's maze hash equals the derived document's maze
+      // hash — the maze the solver proved on.
+      expect(mazeHash(levelAsMaze(state.level))).toBe(mazeHash(levelAsMaze(derived)));
+      // The state's seed is the canonical seed (share-URL identity).
+      expect(state.seed).toBe(seed! >>> 0);
+    }
+  });
+
+  it('generated pack: canonical seed is GENERATED_BASE_SEED + (NN - 1)', () => {
+    for (const level of generatedLevels()) {
+      const index = Number(level.id.slice(4)) - 1;
+      expect(bundledLevelSeed(level.id)).toBe(GENERATED_BASE_SEED + index);
+    }
+  });
+
+  it('hand-tuned pack: canonical seed is PACK_SEED', () => {
+    for (const level of buildHandTunedLevels()) {
+      expect(bundledLevelSeed(level.id)).toBe(PACK_SEED);
+    }
+  });
+
+  it('solver pipeline agrees with game pipeline on the derived document', () => {
+    // Mirror validate-levels.ts: solve the document createGame actually
+    // plays, replay the proof with the same seed, and confirm the solver's
+    // proof transfers from the authored document to the derived one.
+    const pack: Level[] = [...buildHandTunedLevels(), ...generatedLevels()];
+    for (const level of pack) {
+      const seed = bundledLevelSeed(level.id)!;
+      const gameLevel = createGame(level, seed).level;
+      const result = solveLevel(gameLevel);
+      expect(result.solvable, `${level.id} must be solvable via the game pipeline`).toBe(true);
+      // Replay soundness: the solver's own script must reach 'solved' in
+      // the real simulation core with the SAME canonical seed.
+      const finalState = replaySolution(gameLevel, result.solution!, seed);
+      expect(finalState.status, `${level.id} replay must solve`).toBe('solved');
+      // Proof transfer: the authored/generated document and the derived
+      // document agree on solvability and minimal loop count.
+      const authored = solveLevel(level);
+      expect(authored.solvable).toBe(result.solvable);
+      expect(authored.minLoops).toBe(result.minLoops);
+    }
   });
 });
