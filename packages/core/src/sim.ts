@@ -193,13 +193,15 @@ const MOVEMENT_ACTIONS = new Set<number>([ACTION_IDLE, ACTION_UP, ACTION_RIGHT, 
  * Create the initial state for a run. The player starts at the level's start
  * cell with a full loop budget.
  *
- * Seed wiring (step 21): the seed is a real gameplay input, not inert
- * metadata. When the level is a bundled-pack level (its id matches
- * 'gen-NN' or 'hand-NN'), the run's maze is derived from the seed via
+ * Seed wiring (step 21, refined in step 28): the seed is a real gameplay
+ * input, not inert metadata. When the level is a bundled-pack GENERATED
+ * level (id matches 'gen-NN'), the run's maze is derived from the seed via
  * `generateLevelFromSeed`, so distinct seeds yield distinct mazes and the
- * "daily maze" use case (rotate the seed per day) works. Custom levels
- * (any other id) keep their authored layout — the seed still identifies the
- * run for sharing, and the level document travels with share snapshots.
+ * "daily maze" use case (rotate the seed per day) works. Hand-tuned levels
+ * ('hand-NN') are authored ASCII maps the maze generator cannot reproduce,
+ * so they keep their authored layout for every seed; custom levels (any
+ * other id) do too. The seed still identifies every run for sharing, and the
+ * level document travels with share snapshots.
  */
 export function createGame(level: Level, seed: number): SimState {
   if (!Number.isInteger(seed)) {
@@ -226,19 +228,38 @@ export function createGame(level: Level, seed: number): SimState {
 
 /**
  * Whether a level id belongs to the bundled pack (generated 'gen-NN' or
- * hand-tuned 'hand-NN'). Only bundled-pack levels are re-derived from the
- * run seed; custom levels keep their authored layout.
+ * hand-tuned 'hand-NN').
  */
 function isBundledLevelId(id: string): boolean {
   return /^gen-\d{2}$/.test(id) || /^hand-\d{2}$/.test(id);
 }
 
 /**
- * Derive the run's level from the seed for bundled-pack levels: the maze,
- * plates, gates, and anchors are regenerated from the seed via
- * `generateLevelFromSeed`, preserving the level's id, name, loop budget, and
- * par so the run stays tied to its pack entry. Custom levels pass through
- * unchanged.
+ * Whether a bundled-pack level id is seed-derived.
+ *
+ * Generated levels ('gen-NN') are pure seed derivations: the maze, plates,
+ * gates, and anchors all come from the seeded RNG, so rotating the seed
+ * changes the maze (the "daily maze" use case).
+ *
+ * Hand-tuned levels ('hand-NN') are authored ASCII maps that the maze
+ * generator cannot reproduce, so they are NOT seed-derived: `createGame`
+ * passes them through untouched for every seed (the seed still identifies
+ * the run for sharing, and the level document travels with share snapshots).
+ * Deriving them from the seed would silently replace the authored,
+ * machine-validated layout with a generated maze — the hand-tuned pack would
+ * stop being the pack it was designed and validated as.
+ */
+function isSeedDerivedLevelId(id: string): boolean {
+  return /^gen-\d{2}$/.test(id);
+}
+
+/**
+ * Derive the run's level from the seed for seed-derived bundled-pack levels
+ * (generated 'gen-NN'): the maze, plates, gates, and anchors are regenerated
+ * from the seed via `generateLevelFromSeed`, preserving the level's id, name,
+ * loop budget, and par so the run stays tied to its pack entry. Hand-tuned
+ * levels ('hand-NN') and custom levels pass through unchanged — their
+ * authored layouts are the validated, playable ones.
  *
  * Identity fast path: when the level document is ALREADY the canonical
  * seed-derived level for this seed (byte-identical walls/plates/gates/anchors),
@@ -248,7 +269,7 @@ function isBundledLevelId(id: string): boolean {
  * always operate on the same document.
  */
 function seedLevel(level: Level, seed: number): Level {
-  if (!isBundledLevelId(level.id)) {
+  if (!isSeedDerivedLevelId(level.id)) {
     return level;
   }
   const seeded = generateLevelFromSeed(seed, {
