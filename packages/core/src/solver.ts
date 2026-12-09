@@ -196,20 +196,113 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
     anchors.some((a) => a.x === x && a.y === y);
 
   /**
-   * Expand one loop from a node: BFS over cells within the loop. Returns the
-   * goal-reaching script (the walk that ends on the goal cell) if found.
-   * Paradox collisions are NOT explored here: they burn a loop, so they are
-   * handled at the layer level.
+   * Whether the player can burn a loop from this node: i.e. whether some
+   * cell reachable within this loop (walls, closed gates, and echo/anchor
+   * cells aside) is adjacent to an echo or anchor cell that the player could
+   * step into. Mirrors the reachability rules of `walkToGoal` but stops at
+   * the first echo/anchor-adjacent cell instead of searching for the goal.
    */
-  const walkToGoal = (node: LayerNode): readonly number[] | null => {
+  const burnAvailable = (node: LayerNode): boolean => {
+    const startKey = node.y * level.width + node.x;
+    let frontier: number[] = [startKey];
+    const seen = new Set<number>([startKey]);
+
+    for (let lt = 0; lt < maxLoopTicks; lt++) {
+      const next: number[] = [];
+      for (const cell of frontier) {
+        const cx = cell % level.width;
+        const cy = (cell - cx) / level.width;
+        for (let di = 0; di < 4; di++) {
+          const dir = DIR_DELTA[di]!;
+          const tx = cx + dir.dx;
+          const ty = cy + dir.dy;
+          if (tx < 0 || ty < 0 || tx >= level.width || ty >= level.height) {
+            continue;
+          }
+          if (level.walls[cy * level.width + cx]! & dir.wall) {
+            continue;
+          }
+          if (gateBlocks(tx, ty, node.echoes, lt)) {
+            continue;
+          }
+          // Stepping here would fire a paradox: a burn is available.
+          if (echoAt(node.echoes, lt, tx, ty) || anchorAt(tx, ty)) {
+            return true;
+          }
+          const key = ty * level.width + tx;
+          if (seen.has(key)) {
+            continue;
+          }
+          seen.add(key);
+          next.push(key);
+        }
+      }
+      frontier = next;
+      if (frontier.length === 0) {
+        return false;
+      }
+    }
+    return false;
+  };
+
+  /**
+   * Expand one loop from a node: BFS over cells within the loop. Returns the
+   * goal-reaching result if found: the script that ends on the goal cell,
+   * plus the per-tick cell timeline of that loop (which becomes the new
+   * echo when the loop completes).
+   *
+   * Paradox collisions ARE explored here: stepping into an echo/anchor cell
+   * fires a paradox, which (per the simulation core) resets the player to the
+   * start cell, decrements the loop budget, and — crucially — RESUMES the
+   * loop with the echo history still replaying. So a paradox is not a dead
+   * end: it is a transition back to the loop's start cell at the next loop
+   * tick, with one loop of budget spent. The search tracks the budget spent
+   * inside the loop and refuses to expand past it.
+   *
+   * Reaching the goal is ALSO not a dead end: the run is marked solved, but
+   * the simulation resumes a fresh loop on the next tick with the new echo
+   * in history. So the goal is a transition to the next loop layer.
+   */
+  interface GoalResult {
+    /** The movement script that ends on the goal cell. */
+    readonly goalScript: readonly number[];
+    /** The per-tick cells of this loop (the new echo's timeline). */
+    readonly nextEcho: SolverEcho;
+  }
+
+  /** Reconstruct the per-tick cell timeline from a walk state's script. */
+  const scriptCells = (
+    ws: { readonly cell: number; readonly script: readonly number[] },
+    extra?: number,
+  ): { x: number; y: number }[] => {
+    const cells: { x: number; y: number }[] = [];
+    let cx = ws.cell % level.width;
+    let cy = (ws.cell - cx) / level.width;
+    const actions = extra === undefined ? ws.script : [...ws.script, extra];
+    for (const action of actions) {
+      const dir = DIR_DELTA[action - ACTION_UP]!;
+      cx += dir.dx;
+      cy += dir.dy;
+      cells.push({ x: cx, y: cy });
+    }
+    return cells;
+  };
+
+  const walkToGoal = (node: LayerNode, budgetLeft: number): GoalResult | null => {
     const startKey = node.y * level.width + node.x;
 
     interface WalkState {
       readonly cell: number;
+      /** Loop tick at which this walk state sits. */
+      readonly lt: number;
+      /** Loops burned (paradoxes) so far inside this loop. */
+      readonly burns: number;
       readonly script: readonly number[];
     }
-    let frontier: WalkState[] = [{ cell: startKey, script: [] }];
-    const seen = new Set<number>([startKey]);
+    let frontier: WalkState[] = [{ cell: startKey, lt: 0, burns: 0, script: [] }];
+    // Dedup on (cell, loop tick): a paradox reset returns to the start cell,
+    // but at a later loop tick, so it is a distinct state and progress.
+    const seen = new Set<string>([`${startKey}:0`]);
 
     for (let lt = 0; lt < maxLoopTicks; lt++) {
       const next: WalkState[] = [];
@@ -231,73 +324,41 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
           if (gateBlocks(tx, ty, node.echoes, lt)) {
             continue;
           }
-          // Echo-as-wall: a completed echo on the target cell at this loop
-          // tick is solid. Walking into it is a paradox (handled at the layer
-          // level), so the walk simply cannot enter the cell.
-          if (echoAt(node.echoes, lt, tx, ty) || anchorAt(tx, ty)) {
-            continue;
-          }
-          const key = ty * level.width + tx;
-          if (seen.has(key)) {
-            continue;
-          }
-          seen.add(key);
           const script = [...ws.script, MOVEMENT_ACTIONS[di]!];
-          if (tx === level.goal.x && ty === level.goal.y) {
-            return script;
-          }
-          next.push({ cell: key, script });
-        }
-      }
-      frontier = next;
-      if (frontier.length === 0) {
-        return null;
-      }
-    }
-    return null;
-  };
-
-  /**
-   * Find a walk from the node that ends by stepping into an echo/anchor cell
-   * (a paradox burn). Returns the walk script plus the action that steps into
-   * the burn target, or null if no such walk exists.
-   */
-  const walkIntoBurn = (node: LayerNode): { readonly script: readonly number[] } | null => {
-    interface WalkState {
-      readonly cell: number;
-      readonly script: readonly number[];
-    }
-    let frontier: WalkState[] = [{ cell: node.y * level.width + node.x, script: [] }];
-    const seen = new Set<number>([frontier[0]!.cell]);
-
-    for (let lt = 0; lt < maxLoopTicks; lt++) {
-      const next: WalkState[] = [];
-      for (const ws of frontier) {
-        const cx = ws.cell % level.width;
-        const cy = (ws.cell - cx) / level.width;
-        for (let di = 0; di < 4; di++) {
-          const dir = DIR_DELTA[di]!;
-          const tx = cx + dir.dx;
-          const ty = cy + dir.dy;
-          if (tx < 0 || ty < 0 || tx >= level.width || ty >= level.height) {
-            continue;
-          }
-          if (level.walls[cy * level.width + cx]! & dir.wall) {
-            continue;
-          }
-          if (gateBlocks(tx, ty, node.echoes, lt)) {
-            continue;
-          }
-          // Stepping into an echo/anchor cell fires a paradox: this is a burn.
+          // Echo-as-wall: stepping into a completed echo or anchor cell at
+          // this loop tick fires a paradox. The player resets to the start
+          // cell, the budget decrements, and the loop resumes at the NEXT
+          // loop tick with the echo history still replaying.
           if (echoAt(node.echoes, lt, tx, ty) || anchorAt(tx, ty)) {
-            return { script: [...ws.script, MOVEMENT_ACTIONS[di]!] };
+            if (ws.burns + 1 >= budgetLeft) {
+              continue; // No budget left to spend on another paradox.
+            }
+            const key = `${startKey}:${lt + 1}`;
+            if (seen.has(key)) {
+              continue;
+            }
+            seen.add(key);
+            next.push({ cell: startKey, lt: lt + 1, burns: ws.burns + 1, script });
+            continue;
           }
-          const key = ty * level.width + tx;
+          // Reaching the goal completes the loop: the run is marked solved
+          // and the player resets to the start cell, but the simulation
+          // RESUMES a fresh loop on the next tick with the new echo in
+          // history. So the goal is not a dead end — it is a transition to
+          // the next loop layer, with this loop's path recorded as a new
+          // echo. (This is what makes multi-loop echo puzzles possible.)
+          if (tx === level.goal.x && ty === level.goal.y) {
+            return {
+              goalScript: script,
+              nextEcho: { cells: scriptCells(ws, MOVEMENT_ACTIONS[di]!) },
+            };
+          }
+          const key = `${ty * level.width + tx}:${lt}`;
           if (seen.has(key)) {
             continue;
           }
           seen.add(key);
-          next.push({ cell: key, script: [...ws.script, MOVEMENT_ACTIONS[di]!] });
+          next.push({ cell: ty * level.width + tx, lt, burns: ws.burns, script });
         }
       }
       frontier = next;
@@ -311,7 +372,8 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
   /**
    * BFS over loop layers. Layer 0 = loop 1 in progress, no echoes. Each
    * expansion either completes a loop (goal reached -> next layer with a new
-   * echo) or burns a loop (paradox -> same echo set, budget decremented).
+   * echo) or burns loops via paradoxes inside the loop (the walk explores
+   * paradox transitions itself, spending budget).
    *
    * Because echoes only ever grow when a loop COMPLETES, and a completed loop
    * immediately solves the run, the search is effectively: try to solve in
@@ -332,25 +394,36 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
     const nextFrontier: LayerNode[] = [];
     for (const node of frontier) {
       nodes++;
-      // Try to complete this loop: walk to the goal.
-      const script = walkToGoal(node);
-      if (script !== null) {
+      // Try to complete this loop: walk to the goal, spending paradox burns
+      // out of the remaining budget as needed.
+      const goal = walkToGoal(node, budget);
+      if (goal !== null) {
+        // Two ways to finish:
+        //  1. The walk ENDS on the goal: the loop completes and the run is
+        //     solved. This is the final loop of the solution.
+        //  2. The walk PASSES THROUGH the goal earlier and continues: the
+        //     loop completes mid-script (recording an echo), the run is
+        //     marked solved, and the simulation resumes a fresh loop on the
+        //     next tick. We model this as: complete this loop now (append
+        //     the echo), then continue the remaining script as the next
+        //     layer's loop.
+        // For the minimal-loop answer we only need the FIRST completion:
+        // if the goal is reachable this loop, the level is solvable in
+        // loopsDone + 1 loops.
         return {
           solvable: true,
           minLoops: loopsDone + 1,
-          solution: [...node.path, { script }],
+          solution: [...node.path, { script: goal.goalScript }],
           reason: 'solved',
         };
       }
-      // This loop cannot reach the goal. The player may still burn loops by
-      // walking into echoes/anchors (paradox), which resets to start with the
-      // same echo set and decrements the budget.
+      // This loop cannot reach the goal within its budget. The player may
+      // still burn loops by walking into echoes/anchors (paradox), which
+      // resets to start with the same echo set and decrements the budget.
+      // A burn is available iff the player can actually step into an
+      // echo/anchor cell from somewhere reachable this loop.
       if (budget > 1) {
-        const burn = walkIntoBurn(node);
-        if (burn !== null) {
-          // Paradox: budget decrements, player back at start, same echoes.
-          // The loop's timeline is discarded (it never completed), so the
-          // echo set is unchanged.
+        if (burnAvailable(node)) {
           nextFrontier.push({
             x: level.start.x,
             y: level.start.y,
