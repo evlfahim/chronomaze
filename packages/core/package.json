@@ -13,7 +13,8 @@
     }
   },
   "scripts": {
-    "build": "tsc -b"
+    "build": "tsc -b",
+    "build:levels": "tsc -b && node scripts/build-levels.ts"
   },
   "dependencies": {
     "zod": "^4.6.7"

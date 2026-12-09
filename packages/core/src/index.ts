@@ -74,5 +74,9 @@ export {
   generatedLevels,
 } from './generated.js';
 
+export { compileLevel, renderLevel } from './levels.js';
+export { HAND_TUNED_LEVELS, buildHandTunedLevels } from './hand-tuned.js';
+export type { HandTunedSpec } from './hand-tuned.js';
+
 export { solveLevel, replaySolution } from './solver.js';
 export type { SolveResult, SolutionLoop, SolveOptions } from './solver.js';
