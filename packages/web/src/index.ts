@@ -71,5 +71,22 @@ export {
 } from './progress.js';
 export type { LevelProgress, ProgressMap, Preferences, StorageTarget } from './progress.js';
 
+export {
+  APIError,
+  ChronoMazeAPI,
+  resolveLevel,
+  registerElement,
+} from './api.js';
+export type {
+  CreateGameOptions,
+  GameEvent,
+  GameEventType,
+  RunSnapshot,
+  Unsubscribe,
+} from './api.js';
+
+export { defineChronoMazeElement } from './element.js';
+export type { ChronoMazeElementHost } from './element.js';
+
 /** Returns the web adapter version string. */
 export const WEB_VERSION = '0.1.0';
