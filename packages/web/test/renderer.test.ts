@@ -11,9 +11,10 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  ACTION_IDLE,
   ACTION_RIGHT,
+  compileLevel,
   createGame,
-  loadLevel,
   tick,
   solveLevel,
   type Level,
@@ -22,7 +23,7 @@ import {
 } from '@chronomaze/core';
 import { DEFAULT_PALETTE, renderFrame, type DrawContext } from '../src/renderer.js';
 
-/** One recorded draw call: method name + stringified arguments. */
+/** One recorded draw call: method name + stringified arguments + styles at call time. */
 interface Call {
   readonly method: string;
   readonly args: (string | number)[];
@@ -33,8 +34,24 @@ interface Call {
 /** A recording 2D-context stub implementing the DrawContext surface. */
 function makeRecorder(): { ctx: DrawContext; calls: Call[] } {
   const calls: Call[] = [];
+  // Style state lives on the target; every draw call snapshots the styles in
+  // effect at call time so assertions can check colors per call.
+  const target: Record<string | symbol, unknown> = {
+    fillStyle: DEFAULT_PALETTE.background,
+    strokeStyle: DEFAULT_PALETTE.wall,
+    lineWidth: 1,
+    font: '10px monospace',
+    textAlign: 'left',
+    textBaseline: 'top',
+    globalAlpha: 1,
+  };
   const record = (method: string, args: (string | number)[]): void => {
-    calls.push({ method, args });
+    calls.push({
+      method,
+      args,
+      fillStyle: target['fillStyle'] as string,
+      strokeStyle: target['strokeStyle'] as string,
+    });
   };
   const ctx: DrawContext = {
     fillRect: (x, y, w, h) => record('fillRect', [x, y, w, h]),
@@ -46,71 +63,81 @@ function makeRecorder(): { ctx: DrawContext; calls: Call[] } {
     arc: (x, y, r, s, e) => record('arc', [x, y, r, s, e]),
     fill: () => record('fill', []),
     fillText: (text, x, y) => record('fillText', [text, x, y]),
-    fillStyle: DEFAULT_PALETTE.background,
-    strokeStyle: DEFAULT_PALETTE.wall,
-    lineWidth: 1,
-    font: '10px monospace',
-    textAlign: 'left',
-    textBaseline: 'top',
-    globalAlpha: 1,
+    get fillStyle(): string {
+      return target['fillStyle'] as string;
+    },
+    set fillStyle(v: string) {
+      target['fillStyle'] = v;
+    },
+    get strokeStyle(): string {
+      return target['strokeStyle'] as string;
+    },
+    set strokeStyle(v: string) {
+      target['strokeStyle'] = v;
+    },
+    get lineWidth(): number {
+      return target['lineWidth'] as number;
+    },
+    set lineWidth(v: number) {
+      target['lineWidth'] = v;
+    },
+    get font(): string {
+      return target['font'] as string;
+    },
+    set font(v: string) {
+      target['font'] = v;
+    },
+    get textAlign(): string {
+      return target['textAlign'] as string;
+    },
+    set textAlign(v: string) {
+      target['textAlign'] = v;
+    },
+    get textBaseline(): string {
+      return target['textBaseline'] as string;
+    },
+    set textBaseline(v: string) {
+      target['textBaseline'] = v;
+    },
+    get globalAlpha(): number {
+      return target['globalAlpha'] as number;
+    },
+    set globalAlpha(v: number) {
+      target['globalAlpha'] = v;
+    },
   };
-  // Track style assignments so assertions can check colors per call.
-  const styleCalls: Call[] = [];
-  const tracked: DrawContext = new Proxy(ctx, {
-    set(target, prop, value) {
-      (target as Record<string | symbol, unknown>)[prop] = value;
-      if (prop === 'fillStyle' || prop === 'strokeStyle') {
-        styleCalls.push({ method: String(prop), args: [String(value)] });
-      }
-      return true;
-    },
-    get(target, prop) {
-      const v = (target as Record<string | symbol, unknown>)[prop];
-      return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v;
-    },
-  }) as DrawContext;
-  void styleCalls;
-  return { ctx: tracked, calls };
+  return { ctx, calls };
 }
 
-/** Build the fixed 3x3 test level: start (0,0), goal (2,0), plate, gate, anchor. */
+/**
+ * Build the fixed 3x3 test level via the ASCII authoring layer so the wall
+ * bitmask is derived automatically (only outer border walls; every interior
+ * adjacency passable). The map compiles to: start (0,0), goal (1,0),
+ * plate p1 (1,1), gate g1 (2,1) linked to p1 (holdTicks 2), anchor (1,2).
+ */
 function fixedLevel(): Level {
-  // 3x3 open grid: only outer walls. WALL_N=1, WALL_E=2, WALL_S=4, WALL_W=8.
-  const walls = [
-    1 + 2 + 8, // (0,0) top-left corner: N, E, W
-    1 + 2, // (1,0) top edge: N, E
-    1 + 2 + 2, // (2,0) top-right: N, E (E twice is fine, bits are idempotent)
-    8 + 4, // (0,1) left edge: W, S
-    0, // (1,1) open
-    2 + 4, // (2,1) right edge: E, S
-    8 + 4 + 1, // (0,2) bottom-left: W, S, N
-    4 + 2, // (1,2) bottom edge: S, E
-    4 + 2 + 2, // (2,2) bottom-right: S, E
-  ];
-  return loadLevel({
-    id: 'render-test',
-    name: 'Render Test',
-    width: 3,
-    height: 3,
-    walls,
-    start: { x: 0, y: 0 },
-    goal: { x: 2, y: 0 },
-    plates: [{ id: 'p1', at: { x: 1, y: 1 } }],
-    gates: [{ id: 'g1', at: { x: 2, y: 1 }, plates: ['p1'], holdTicks: 2 }],
-    anchors: [{ at: { x: 0, y: 2 } }],
-    loopBudget: 3,
-    par: 1,
-  });
+  return compileLevel(
+    [
+      'SG ',
+      ' pg',
+      ' a ',
+    ],
+    { id: 'render-test', name: 'Render Test', loopBudget: 3, par: 1 },
+  );
 }
 
-/** Drive the fixed level to a snapshot with one completed echo + live loop. */
+/**
+ * Drive the fixed level to a snapshot with one completed echo + a live loop:
+ *  - tick 1: RIGHT (0,0) -> (1,0) = goal: loop 1 recorded as an echo, run solved
+ *  - tick 2: IDLE resumes loop 2 at the start cell (IDLE never collides with
+ *    an echo, so no paradox fires)
+ * Final state: tick 2, loopsRemaining 2, one echo with 1 tick, player (0,0).
+ */
 function fixedSnapshot(): SimState {
   const level = fixedLevel();
-  // Loop 1: right, right (goal), then a couple of ticks of loop 2.
   let state = createGame(level, 42);
-  state = tick(state, ACTION_RIGHT);
   state = tick(state, ACTION_RIGHT); // reaches goal -> echo recorded, solved
-  state = tick(state, ACTION_RIGHT); // loop 2 resumes
+  state = tick(state, ACTION_IDLE); // loop 2 resumes
   return state;
 }
 
@@ -130,29 +157,42 @@ describe('canvas renderer smoke test', () => {
     expect(calls[0]!.args).toEqual([0, 0, size.width, size.height]);
     expect(methods.filter((m) => m === 'fillRect').length).toBeGreaterThanOrEqual(10);
 
-    // Goal cell drawn.
-    expect(calls.some((c) => c.method === 'fillRect' && c.args[0] === 8 + 2 * 32 && c.args[1] === 8 + 28)).toBe(true);
+    // Goal cell drawn at (1,0).
+    expect(
+      calls.some((c) => c.method === 'fillRect' && c.args[0] === 8 + 32 && c.args[1] === 8 + 28),
+    ).toBe(true);
 
     // Plate drawn at (1,1).
-    expect(calls.some((c) => c.method === 'strokeRect' && c.args[0] === 8 + 32 + 3 && c.args[1] === 8 + 28 + 32 + 3)).toBe(true);
+    expect(
+      calls.some(
+        (c) => c.method === 'strokeRect' && c.args[0] === 8 + 32 + 3 && c.args[1] === 8 + 28 + 32 + 3,
+      ),
+    ).toBe(true);
 
     // Gate drawn at (2,1): closed (no echo has held the plate yet) -> solid bar.
-    expect(calls.some((c) => c.method === 'fillRect' && c.args[0] === 8 + 2 * 32 + 2 && c.args[1] === 8 + 28 + 32 + 32 / 2 - 3)).toBe(true);
+    expect(
+      calls.some(
+        (c) =>
+          c.method === 'fillRect' &&
+          c.args[0] === 8 + 2 * 32 + 2 &&
+          c.args[1] === 8 + 28 + 32 + 32 / 2 - 3,
+      ),
+    ).toBe(true);
 
     // Anchor + player: two arcs (anchor circle, player circle).
     const arcs = calls.filter((c) => c.method === 'arc');
     expect(arcs.length).toBe(2);
-    // Anchor at (0,2): center (8 + 16, 8 + 28 + 2*32 + 16), radius cell/3.
-    expect(arcs[0]!.args[0]).toBe(8 + 16);
+    // Anchor at (1,2): center (8 + 32 + 16, 8 + 28 + 2*32 + 16), radius cell/3.
+    expect(arcs[0]!.args[0]).toBe(8 + 32 + 16);
     expect(arcs[0]!.args[1]).toBe(8 + 28 + 64 + 16);
     expect(arcs[0]!.args[2]).toBe(32 / 3);
-    // Player at (1,1) after one move right from start.
-    expect(arcs[1]!.args[0]).toBe(8 + 32 + 16);
-    expect(arcs[1]!.args[1]).toBe(8 + 28 + 32 + 16);
+    // Player at (0,0) after the loop-2 resume tick.
+    expect(arcs[1]!.args[0]).toBe(8 + 16);
+    expect(arcs[1]!.args[1]).toBe(8 + 28 + 16);
 
-    // Echo trail: the completed loop's 3 ticks each get a fillRect.
+    // Echo trail: the completed loop's 1 tick gets a fillRect.
     expect(state.echoes.length).toBe(1);
-    expect(state.echoes[0]!.ticks.length).toBe(3);
+    expect(state.echoes[0]!.ticks.length).toBe(1);
 
     // Walls: exactly one batched path (beginPath ... stroke) for the wall pass.
     expect(methods.filter((m) => m === 'stroke').length).toBeGreaterThanOrEqual(1);
@@ -161,7 +201,7 @@ describe('canvas renderer smoke test', () => {
     const hud = calls.find((c) => c.method === 'fillText');
     expect(hud).toBeDefined();
     expect(String(hud!.args[0])).toContain('loops 2/3');
-    expect(String(hud!.args[0])).toContain('tick 3');
+    expect(String(hud!.args[0])).toContain('tick 2');
   });
 
   it('draws the solver-proof overlay when a proof is provided', () => {
@@ -187,7 +227,11 @@ describe('canvas renderer smoke test', () => {
 
     // Each loop's path ends with a goal-colored end marker.
     const markers = withProof.calls.filter(
-      (c) => c.method === 'fillRect' && c.fillStyle === DEFAULT_PALETTE.goal && c.args[2] === 6 && c.args[3] === 6,
+      (c) =>
+        c.method === 'fillRect' &&
+        c.fillStyle === DEFAULT_PALETTE.goal &&
+        c.args[2] === 6 &&
+        c.args[3] === 6,
     );
     expect(markers.length).toBe(proof.solution!.length);
   });

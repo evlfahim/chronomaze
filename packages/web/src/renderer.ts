@@ -39,13 +39,13 @@ export interface DrawContext {
   arc(x: number, y: number, r: number, start: number, end: number): void;
   fill(): void;
   fillText(text: string, x: number, y: number): void;
-  readonly fillStyle: string;
-  readonly strokeStyle: string;
-  readonly lineWidth: number;
-  readonly font: string;
-  readonly textAlign: string;
-  readonly textBaseline: string;
-  readonly globalAlpha: number;
+  fillStyle: string;
+  strokeStyle: string;
+  lineWidth: number;
+  font: string;
+  textAlign: string;
+  textBaseline: string;
+  globalAlpha: number;
 }
 
 /** Renderer options. */
@@ -200,7 +200,6 @@ export function renderFrame(
   }
 
   // 7. Echo trails: completed loops (oldest first) + the current loop.
-  const loopTick = state.tick - state.loopStartTick;
   state.echoes.forEach((echo, i) => {
     ctx.fillStyle = palette.echoTrails[i % palette.echoTrails.length]!;
     ctx.globalAlpha = 0.45;
