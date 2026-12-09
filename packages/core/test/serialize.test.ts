@@ -10,13 +10,18 @@
  * state is a pure function of (level, echoes, loopStartTick, tick), so the
  * restored state must also agree on gate state and keep ticking in lockstep
  * with the original.
+ *
+ * Scenario note: gates only open for COMPLETED echoes (the live player's own
+ * plate presence never counts), so a level whose gate blocks the only path
+ * can never be solved in loop 1. The gate scenarios below therefore use a
+ * level whose gate guards a shortcut, not the only route: loop 1 solves via
+ * the bypass, and loop 2 replays the echo against the gate.
  */
 
 import { describe, expect, it } from 'vitest';
 import {
   ACTION_DOWN,
   ACTION_IDLE,
-  ACTION_LEFT,
   ACTION_RIGHT,
   ACTION_UP,
 } from '../src/echo.js';
@@ -36,12 +41,14 @@ import type { SimState } from '../src/sim.js';
 /**
  * A 5x3 level with a plate/gate puzzle:
  *
- *   start (0,1) -> corridor east; the gate at (3,1) blocks the goal (4,1).
- *   Plate 'p1' sits at (1,0), reachable from the corridor.
+ *   start (0,1) -> corridor east; the gate at (3,1) guards the direct route
+ *   to the goal (4,1). Plate 'p1' sits at (1,0), reachable from the corridor.
+ *   A bypass row (y=0) runs over the top: (0,0) -> (1,0) -> (2,0) -> (3,0)
+ *   -> (4,0) -> down onto the goal.
  *
- * Loop 1: stand on the plate for K ticks so the echo holds the gate open,
- * then reach the goal. Loop 2: the recorded echo replays and the gate opens
- * again while it stands on the plate.
+ * Loop 1: the gate is closed (no echo yet), so the player takes the bypass
+ * and solves. Loop 2: the recorded echo replays; while it stands on the
+ * plate the gate opens, so the direct route through (3,1) becomes walkable.
  */
 function gateLevel(): Level {
   return loadLevel({
@@ -61,10 +68,9 @@ function gateLevel(): Level {
 }
 
 /**
- * Solve loop 1 of `gateLevel`: UP onto the plate, hold it for 4 consecutive
- * ticks (streak >= holdTicks 3), then DOWN and east through the corridor.
- * The gate at (3,1) is open while the echo's trailing plate streak reaches 3,
- * so the player walks through it. Returns the solved state (echo recorded).
+ * Solve loop 1 of `gateLevel` via the bypass: UP, RIGHT onto the plate, hold
+ * it for 4 consecutive ticks (streak >= holdTicks 3), then east along the top
+ * row and down onto the goal. Returns the solved state (echo recorded).
  */
 function solveGateLoop1(level: Level, seed: number): SimState {
   let state = createGame(level, seed);
@@ -73,10 +79,10 @@ function solveGateLoop1(level: Level, seed: number): SimState {
   state = tick(state, ACTION_IDLE); // t2: plate
   state = tick(state, ACTION_IDLE); // t3: plate
   state = tick(state, ACTION_IDLE); // t4: plate (streak t1..t4 = 4 >= 3)
-  state = tick(state, ACTION_DOWN); // t5: (1,1)
-  state = tick(state, ACTION_RIGHT); // t6: (2,1)
-  state = tick(state, ACTION_RIGHT); // t7: (3,1) through the open gate
-  state = tick(state, ACTION_RIGHT); // t8: (4,1) goal -> solved
+  state = tick(state, ACTION_RIGHT); // t5: (2,0)
+  state = tick(state, ACTION_RIGHT); // t6: (3,0)
+  state = tick(state, ACTION_RIGHT); // t7: (4,0)
+  state = tick(state, ACTION_DOWN); // t8: (4,1) goal -> solved
   return state;
 }
 
@@ -140,7 +146,7 @@ function expectIdentical(a: SimState, b: SimState): void {
 describe('serializeState / restoreState round-trip (step 24)', () => {
   it('round-trips a mid-run state byte-identically (tick, position, budget, echoes)', () => {
     const level = gateLevel();
-    // Solve loop 1 (plate hold + gate passage), then start loop 2 and stop
+    // Solve loop 1 (plate hold + bypass to goal), then start loop 2 and stop
     // mid-loop so the snapshot carries an echo AND a partial current loop.
     let state = solveGateLoop1(level, 11);
     expect(state.status).toBe('solved');
@@ -171,9 +177,11 @@ describe('serializeState / restoreState round-trip (step 24)', () => {
     // Solve loop 1, then on loop 2 walk straight back into the replaying
     // echo's tick-0 cell (0,0): paradox fires, budget decrements.
     let state = solveGateLoop1(level, 5);
+    // Reaching the goal already consumed one loop from the budget; the
+    // paradox consumes another.
     state = tick(state, ACTION_UP); // loop 2 tick 0: target (0,0), echo t0 => paradox
     expect(state.paradoxCount).toBe(1);
-    expect(state.loopsRemaining).toBe(level.loopBudget - 1);
+    expect(state.loopsRemaining).toBe(level.loopBudget - 2);
     expect(state.status).toBe('playing');
 
     const restored = restoreState(serializeState(state));
@@ -183,15 +191,18 @@ describe('serializeState / restoreState round-trip (step 24)', () => {
 
   it('round-trips a state with anchor freezes (anchors live in the level document)', () => {
     const level = anchorLevel();
-    // Route around the anchor at (1,1): RIGHT, RIGHT, DOWN, DOWN, LEFT.
+    // Route around the anchor at (1,1): RIGHT, RIGHT, DOWN, RIGHT, DOWN.
+    // (The DOWN at tick 2 reaches the goal (2,1) and completes loop 1; the
+    // run then resumes loop 2, which is fine for the round-trip.)
     const state = runScript(level, 9, [
       ACTION_RIGHT,
       ACTION_RIGHT,
       ACTION_DOWN,
+      ACTION_RIGHT,
       ACTION_DOWN,
-      ACTION_LEFT,
     ]);
-    expect(state.status).toBe('solved');
+    expect(state.status).toBe('playing');
+    expect(state.loopsUsed).toBe(1);
     expect(state.echoes.length).toBe(1);
 
     const restored = restoreState(serializeState(state));
