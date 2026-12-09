@@ -67,3 +67,6 @@ export {
   SimError,
 } from './sim.js';
 export type { SimState, SimStatus, AnchorEcho } from './sim.js';
+
+export { solveLevel, replaySolution } from './solver.js';
+export type { SolveResult, SolutionLoop, SolveOptions } from './solver.js';

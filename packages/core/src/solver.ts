@@ -127,11 +127,18 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
     const k = gate.holdTicks;
     const mode = gate.mode ?? 'any';
     const heldPlates = new Set<string>();
-    const holders: readonly { readonly cells: readonly { x: number; y: number }[] }[] = [
+    const holders: { readonly cells: readonly { x: number; y: number }[] }[] = [
       ...echoes,
-      // Anchors: a frozen echo occupying its cell on every tick.
-      { cells: anchors.map((a) => ({ x: a.x, y: a.y })) },
     ];
+    // Anchors: a frozen echo occupying its cell on EVERY tick. Build a
+    // synthetic timeline long enough to cover any plausible loop length.
+    if (anchors.length > 0) {
+      const anchorCells: { x: number; y: number }[] = [];
+      for (let i = 0; i < maxLoopTicks; i++) {
+        anchorCells.push({ x: anchors[0]!.x, y: anchors[0]!.y });
+      }
+      holders.push({ cells: anchorCells });
+    }
     for (const holder of holders) {
       if (holder.cells.length < k) {
         continue;
@@ -196,7 +203,6 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
    */
   const walkToGoal = (node: LayerNode): readonly number[] | null => {
     const startKey = node.y * level.width + node.x;
-    const goalKey = level.goal.y * level.width + level.goal.x;
 
     interface WalkState {
       readonly cell: number;
