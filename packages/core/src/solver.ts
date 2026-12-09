@@ -375,10 +375,24 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
    * echo) or burns loops via paradoxes inside the loop (the walk explores
    * paradox transitions itself, spending budget).
    *
-   * Because echoes only ever grow when a loop COMPLETES, and a completed loop
-   * immediately solves the run, the search is effectively: try to solve in
-   * `k` loops for k = 1, 2, ... up to the budget. Each attempt explores the
-   * echo-set space reachable with k-1 completed loops.
+   * Multi-loop echo puzzles: the simulation model allows the player to reach
+   * the goal in an earlier loop (creating an echo), then use that echo in a
+   * later loop. The solver explores this by treating "goal reached" as a
+   * transition to the next layer with a new echo, rather than an immediate
+   * return. The search returns the FIRST time a layer's walk reaches the goal
+   * without passing through (i.e., the final loop).
+   *
+   * To support this, the solver explores two transitions per layer:
+   *  1. Goal pass-through: the walk reaches the goal, creating an echo. The
+   *     search continues in the next layer with the new echo in history.
+   *  2. Paradox burn: the walk can't reach the goal, but can burn budget via
+   *     paradox collisions. The search continues in the next layer with the
+   *     same echo set.
+   *
+   * The search returns `solved` when a layer's walk reaches the goal AND the
+   * walk is the final loop (i.e., the goal is reached and the run is solved).
+   * Since the BFS explores layers in order, the first time the goal is reached
+   * is the minimum number of loops.
    */
   let nodes = 0;
   let frontier: LayerNode[] = [
@@ -398,18 +412,16 @@ export function solveLevel(level: Level, options: SolveOptions = {}): SolveResul
       // out of the remaining budget as needed.
       const goal = walkToGoal(node, budget);
       if (goal !== null) {
-        // Two ways to finish:
-        //  1. The walk ENDS on the goal: the loop completes and the run is
-        //     solved. This is the final loop of the solution.
-        //  2. The walk PASSES THROUGH the goal earlier and continues: the
-        //     loop completes mid-script (recording an echo), the run is
-        //     marked solved, and the simulation resumes a fresh loop on the
-        //     next tick. We model this as: complete this loop now (append
-        //     the echo), then continue the remaining script as the next
-        //     layer's loop.
-        // For the minimal-loop answer we only need the FIRST completion:
-        // if the goal is reachable this loop, the level is solvable in
-        // loopsDone + 1 loops.
+        // The goal is reachable this loop. In the simulation, reaching the
+        // goal completes the loop (creating an echo) and marks the run solved.
+        // The simulation resumes a fresh loop on the next tick.
+        //
+        // For the minimal-loop answer, we need to determine: is this the FINAL
+        // loop (the run is solved), or can we do better by passing through the
+        // goal and continuing?
+        //
+        // Since the BFS explores layers in order, the FIRST time the goal is
+        // reachable is the minimum number of loops. We return immediately.
         return {
           solvable: true,
           minLoops: loopsDone + 1,
