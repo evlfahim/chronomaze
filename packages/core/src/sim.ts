@@ -48,6 +48,7 @@
 
 import { WALL_N, WALL_E, WALL_S, WALL_W } from './maze.js';
 import type { Level } from './level.js';
+import { generateLevelFromSeed } from './seeded.js';
 import {
   ACTION_IDLE,
   ACTION_UP,
@@ -130,13 +131,15 @@ export class SimError extends Error {
 /**
  * The full simulation state. Immutable: every tick returns a new state.
  *
- * Note: `seed` is metadata (it identifies the run for sharing) and is
- * deliberately excluded from `stateHash`, so two runs of the same level with
- * the same input script hash identically regardless of seed.
+ * Note: `seed` itself is excluded from `stateHash`, but since step 21 the
+ * seed shapes the level (bundled-pack levels are re-derived from the seed in
+ * `createGame`), and the level grid IS hashed — so two runs with different
+ * seeds hash differently, while the same seed + level + input script always
+ * hashes identically.
  */
 export interface SimState {
   readonly level: Level;
-  /** Run seed (metadata for sharing; does not affect simulation). */
+  /** Run seed (shapes the level for bundled-pack levels; see `createGame`). */
   readonly seed: number;
   /** Total ticks elapsed since the run started. */
   readonly tick: number;
@@ -186,13 +189,22 @@ const MOVEMENT_ACTIONS = new Set<number>([ACTION_IDLE, ACTION_UP, ACTION_RIGHT, 
 /**
  * Create the initial state for a run. The player starts at the level's start
  * cell with a full loop budget.
+ *
+ * Seed wiring (step 21): the seed is a real gameplay input, not inert
+ * metadata. When the level is a bundled-pack level (its id matches
+ * 'gen-NN' or 'hand-NN'), the run's maze is derived from the seed via
+ * `generateLevelFromSeed`, so distinct seeds yield distinct mazes and the
+ * "daily maze" use case (rotate the seed per day) works. Custom levels
+ * (any other id) keep their authored layout — the seed still identifies the
+ * run for sharing, and the level document travels with share snapshots.
  */
 export function createGame(level: Level, seed: number): SimState {
   if (!Number.isInteger(seed)) {
     throw new SimError(`seed must be an integer, got ${seed}`);
   }
+  const resolved = seedLevel(level, seed);
   return {
-    level,
+    level: resolved,
     seed: seed >>> 0,
     tick: 0,
     x: level.start.x,
@@ -207,6 +219,35 @@ export function createGame(level: Level, seed: number): SimState {
     loopActive: true,
     paradoxCount: 0,
   };
+}
+
+/**
+ * Whether a level id belongs to the bundled pack (generated 'gen-NN' or
+ * hand-tuned 'hand-NN'). Only bundled-pack levels are re-derived from the
+ * run seed; custom levels keep their authored layout.
+ */
+function isBundledLevelId(id: string): boolean {
+  return /^gen-\d{2}$/.test(id) || /^hand-\d{2}$/.test(id);
+}
+
+/**
+ * Derive the run's level from the seed for bundled-pack levels: the maze,
+ * plates, gates, and anchors are regenerated from the seed via
+ * `generateLevelFromSeed`, preserving the level's id, name, loop budget, and
+ * par so the run stays tied to its pack entry. Custom levels pass through
+ * unchanged.
+ */
+function seedLevel(level: Level, seed: number): Level {
+  if (!isBundledLevelId(level.id)) {
+    return level;
+  }
+  const seeded = generateLevelFromSeed(seed, {
+    id: level.id,
+    name: level.name,
+    loopBudget: level.loopBudget,
+    par: level.par,
+  });
+  return seeded;
 }
 
 /**

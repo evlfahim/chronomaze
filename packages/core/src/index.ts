@@ -72,7 +72,11 @@ export {
   GENERATED_LEVEL_COUNT,
   generateLevel,
   generatedLevels,
+  GENERATED_BASE_SEED,
 } from './generated.js';
+
+export { generateLevelFromSeed } from './seeded.js';
+export type { SeededLevelOptions } from './seeded.js';
 
 export { compileLevel, renderLevel } from './levels.js';
 export { HAND_TUNED_LEVELS, buildHandTunedLevels } from './hand-tuned.js';

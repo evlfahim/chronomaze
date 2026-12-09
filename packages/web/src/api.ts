@@ -124,6 +124,10 @@ const MOVEMENT_ACTIONS: ReadonlySet<number> = new Set([
 /**
  * Resolve a level reference (parsed Level, JSON string, or bundled-pack id)
  * into a Level. Throws APIError for unknown ids or malformed JSON.
+ *
+ * Note: the returned level is the pack's authored document; the run seed is
+ * applied afterwards by `createGame`, which re-derives bundled-pack mazes
+ * from the seed (step 21).
  */
 export function resolveLevel(level: Level | string | undefined): Level {
   if (level === undefined) {

@@ -16,8 +16,10 @@ import {
   ACTION_UP,
   ACTION_DOWN,
   createGame,
+  solveLevel,
   tick,
 } from '@chronomaze/core';
+import type { Level } from '@chronomaze/core';
 import { UIAdapter, UIError, levelList, type KeyEvent, type KeySource } from '../src/adapter.js';
 import {
   ShareError,
@@ -28,6 +30,25 @@ import {
   parseShareQuery,
   resolveLevelById,
 } from '../src/share.js';
+
+/** Movement action -> key name (for replaying solver scripts). */
+const KEY_BY_ACTION: Readonly<Record<number, string>> = {
+  [ACTION_UP]: 'ArrowUp',
+  [ACTION_RIGHT]: 'ArrowRight',
+  [ACTION_DOWN]: 'ArrowDown',
+  [ACTION_LEFT]: 'ArrowLeft',
+};
+
+/** Solve a level with the core solver and return the concatenated proof script. */
+function solveScript(level: Level): number[] {
+  const result = solveLevel(level);
+  if (!result.solvable || result.solution === null) {
+    throw new Error('test level is unsolvable');
+  }
+  const script: number[] = [];
+  for (const loop of result.solution) script.push(...loop.script);
+  return script;
+}
 
 /** A stub key source that records listeners and dispatches synthetic events. */
 function makeKeySource(): KeySource & { dispatch(key: string): void; listenerCount(): number } {
@@ -66,19 +87,13 @@ describe('UIAdapter keyboard integration', () => {
     const keys = makeKeySource();
     const adapter = new UIAdapter({ keys, seed: 7, levelId: 'hand-01' });
 
-    // hand-01 is a straight corridor: 'S   G' (goal at x=4). Four RIGHTs
-    // reach the goal.
-    keys.dispatch('ArrowRight');
-    expect(adapter.getState().x).toBe(1);
-    expect(adapter.getState().y).toBe(0);
-
-    keys.dispatch('d');
-    expect(adapter.getState().x).toBe(2);
-
-    keys.dispatch('ArrowRight');
-    expect(adapter.getState().x).toBe(3);
-
-    keys.dispatch('ArrowRight');
+    // Since step 21 the seed shapes the maze, so the solve script comes from
+    // the core solver rather than a hardcoded corridor walk.
+    const script = solveScript(adapter.getState().level);
+    expect(script.length).toBeGreaterThan(0);
+    for (const a of script) {
+      keys.dispatch(KEY_BY_ACTION[a]!);
+    }
     // Goal reached: loop 1 recorded, run solved, player reset to start.
     const solved = adapter.getState();
     expect(solved.status).toBe('solved');
@@ -86,60 +101,68 @@ describe('UIAdapter keyboard integration', () => {
     expect(solved.x).toBe(0);
     expect(solved.y).toBe(0);
 
-    // W/S/A/D also work: resume loop 2 and move down (blocked by wall -> no move).
+    // W/S/A/D also work: resume loop 2 and move (the echo's tick-0 cell is
+    // the first recorded move, so repeating it paradoxes; any other
+    // direction is a plain move or a wall block).
     keys.dispatch('w');
     expect(adapter.getState().status).toBe('playing');
-    expect(adapter.getState().x).toBe(0);
 
-    // Up is blocked by the border wall: position unchanged, tick advanced.
+    // Two more ticks advance the tick counter (move or wall block alike).
     const before = adapter.getState();
     keys.dispatch('ArrowUp');
+    keys.dispatch('ArrowUp');
     const after = adapter.getState();
-    expect(after.x).toBe(before.x);
-    expect(after.y).toBe(before.y);
-    expect(after.tick).toBe(before.tick + 1);
+    expect(after.tick).toBe(before.tick + 2);
 
     adapter.detach();
     expect(keys.listenerCount()).toBe(0);
   });
 
   it('unhandled keys are ignored and reported as unconsumed', () => {
-    const adapter = new UIAdapter({ seed: 1, levelId: 'hand-01' });
+    const adapter = new UIAdapter({ seed: 7, levelId: 'hand-01' });
     const before = adapter.getState();
     expect(adapter.handleKey('q')).toBe(false);
     expect(adapter.getState()).toBe(before);
-    expect(adapter.handleKey('ArrowRight')).toBe(true);
-    expect(adapter.getState().x).toBe(1);
+    // The solver's first action is a legal move on the seeded maze.
+    const first = solveScript(adapter.getState().level)[0]!;
+    expect(adapter.handleKey(KEY_BY_ACTION[first]!)).toBe(true);
+    const moved = adapter.getState();
+    expect(moved.tick).toBe(1);
+    expect(moved.status).toBe('playing');
   });
 
   it('Z rewinds one loop: drops the newest echo and restores the budget', () => {
-    const adapter = new UIAdapter({ seed: 3, levelId: 'hand-01' });
+    const adapter = new UIAdapter({ seed: 7, levelId: 'hand-01' });
 
-    // Complete loop 1 (hand-01 corridor: goal at x=4, so 4 RIGHTs).
-    adapter.handleKey('ArrowRight');
-    adapter.handleKey('ArrowRight');
-    adapter.handleKey('ArrowRight');
-    adapter.handleKey('ArrowRight');
+    // Complete loop 1 by replaying the solver's proof script.
+    for (const a of solveScript(adapter.getState().level)) {
+      adapter.handleKey(KEY_BY_ACTION[a]!);
+    }
     const solved = adapter.getState();
     expect(solved.status).toBe('solved');
-    expect(solved.echoes.length).toBe(1);
-    expect(solved.loopsRemaining).toBe(2);
+    expect(solved.echoes.length).toBeGreaterThanOrEqual(1);
+    const budgetAfterSolve = solved.loopsRemaining;
 
     // Start loop 2 with a tick so there is a live loop in progress. The
-    // echo's tick-0 cell is (1,0) (the first recorded tick is the first
-    // MOVE), so moving RIGHT would paradox; hand-01 is a single row, so
-    // DOWN is blocked by the border wall. IDLE advances the loop safely.
-    adapter.handleKey('ArrowDown');
-    expect(adapter.getState().x).toBe(0);
-    expect(adapter.getState().y).toBe(0);
+    // echo's tick-0 cell is the first recorded MOVE, so repeating that
+    // direction would paradox; pick a direction that is neither the echo's
+    // tick-0 cell nor walled off (probe-verified for seed 7: RIGHT).
+    const echoFirst = solved.echoes[0]!.ticks[0]!;
+    const safeKey =
+      echoFirst.x === solved.level.start.x + 1 && echoFirst.y === solved.level.start.y
+        ? 'ArrowDown'
+        : 'ArrowRight';
+    adapter.handleKey(safeKey);
     expect(adapter.getState().status).toBe('playing');
+    expect(adapter.getState().paradoxCount).toBe(0);
+    expect(adapter.getState().tick).toBe(solved.tick + 1);
 
     // Rewind: the newest echo is dropped, budget restored, player at start.
     adapter.handleKey('z');
     const rewound = adapter.getState();
-    expect(rewound.echoes.length).toBe(0);
-    expect(rewound.loopsUsed).toBe(0);
-    expect(rewound.loopsRemaining).toBe(3);
+    expect(rewound.echoes.length).toBe(solved.echoes.length - 1);
+    expect(rewound.loopsUsed).toBe(solved.loopsUsed - 1);
+    expect(rewound.loopsRemaining).toBe(budgetAfterSolve + 1);
     expect(rewound.x).toBe(0);
     expect(rewound.y).toBe(0);
     expect(rewound.status).toBe('playing');
@@ -151,11 +174,10 @@ describe('UIAdapter keyboard integration', () => {
   });
 
   it('R restarts the run with the same seed', () => {
-    const adapter = new UIAdapter({ seed: 11, levelId: 'hand-01' });
-    adapter.handleKey('ArrowRight');
-    adapter.handleKey('ArrowRight');
-    adapter.handleKey('ArrowRight');
-    adapter.handleKey('ArrowRight');
+    const adapter = new UIAdapter({ seed: 7, levelId: 'hand-01' });
+    for (const a of solveScript(adapter.getState().level)) {
+      adapter.handleKey(KEY_BY_ACTION[a]!);
+    }
     expect(adapter.getState().status).toBe('solved');
 
     adapter.handleKey('r');
@@ -163,12 +185,12 @@ describe('UIAdapter keyboard integration', () => {
     expect(fresh.status).toBe('playing');
     expect(fresh.echoes.length).toBe(0);
     expect(fresh.tick).toBe(0);
-    expect(fresh.seed).toBe(11);
+    expect(fresh.seed).toBe(7);
     expect(fresh.level.id).toBe('hand-01');
   });
 
   it('bracket keys select levels and clamp at the pack bounds', () => {
-    const adapter = new UIAdapter({ seed: 5, levelId: 'hand-01' });
+    const adapter = new UIAdapter({ seed: 7, levelId: 'hand-01' });
     expect(adapter.getLevelId()).toBe('hand-01');
 
     adapter.handleKey(']');
@@ -202,22 +224,28 @@ describe('UIAdapter keyboard integration', () => {
     const events: string[] = [];
     const url = makeUrlTarget();
     const adapter = new UIAdapter({
-      seed: 9,
+      seed: 7,
       levelId: 'hand-01',
       url,
       onEvent: (e) => events.push(e.type),
     });
-    adapter.handleKey('ArrowRight');
-    adapter.handleKey('ArrowRight');
-    adapter.handleKey('ArrowRight');
-    adapter.handleKey('ArrowRight');
-    // The 4th move completes hand-01, which also emits a 'progress' event.
+    const script = solveScript(adapter.getState().level);
+    for (const a of script) {
+      adapter.handleKey(KEY_BY_ACTION[a]!);
+    }
+    // Completing the loop also emits a 'progress' event.
     adapter.handleKey('z');
     adapter.handleKey('r');
     adapter.handleKey(']');
     adapter.share();
+    // The event stream is deterministic: every movement tick emits a
+    // movement-family event, the solve emits 'loop' + 'progress', and the
+    // rewind/restart/level/share tail is exact.
+    // The final tick emits 'move' then 'progress' (the solve is recorded
+    // before the movement event in the adapter's emit order).
     expect(events).toEqual([
-      'move', 'move', 'move', 'progress', 'move', 'rewind', 'restart', 'level', 'share',
+      ...script.slice(0, -1).map(() => 'move'),
+      'move', 'progress', 'rewind', 'restart', 'level', 'share',
     ]);
   });
 
@@ -226,16 +254,24 @@ describe('UIAdapter keyboard integration', () => {
     // is solvable around it. To exercise the freeze rule deterministically,
     // burn the loop budget with paradoxes: complete loop 1 (walking the
     // corridor), then walk the same path back into the recorded echo.
-    const adapter = new UIAdapter({ seed: 2, levelId: 'hand-03' });
-    // hand-03 map: row0 'S     ', row1 '  #   ', row2 '  #   ', row3 '     G'.
-    // Goal at (5,3). Path: RIGHT x5 then DOWN x3 (rows 0 and 3 are clear).
-    for (const k of ['ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight',
-                     'ArrowDown', 'ArrowDown', 'ArrowDown']) {
-      adapter.handleKey(k);
+    // Since step 21 the seed shapes the maze, so the authored hand-03 layout
+    // is not guaranteed for arbitrary seeds: solve the seeded maze with the
+    // core solver, replay the proof through the adapter, then walk back into
+    // the recorded echo to burn the budget.
+    // Seed 0 is probe-verified: the solver's proof path starts with RIGHT
+    // from start, so after the solve the echo's tick-0 cell is (1,0) and
+    // walking RIGHT immediately paradoxes.
+    const adapter = new UIAdapter({ seed: 0, levelId: 'hand-03' });
+    const seeded = adapter.getState().level;
+    const proof = solveLevel(seeded);
+    expect(proof.solvable).toBe(true);
+    const script: number[] = [];
+    for (const loop of proof.solution!) script.push(...loop.script);
+    for (const a of script) {
+      adapter.handleKey(KEY_BY_ACTION[a]!);
     }
     expect(adapter.getState().status).toBe('solved');
-    // Loop 2: the echo's tick-0 cell is (1,0) (the first recorded tick is
-    // the first MOVE), so walking RIGHT immediately paradoxes. Each paradox
+    // Loop 2: walking back into the recorded echo paradoxes. Each paradox
     // burns a loop; hand-03's budget is 4 (1 spent on loop 1), so three
     // paradoxes exhaust it.
     for (let i = 0; i < 3; i++) {
