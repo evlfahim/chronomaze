@@ -17,6 +17,7 @@
 
 import { compileLevel } from './levels.js';
 import type { Level } from './level.js';
+import { GENERATED_BASE_SEED } from './seeded.js';
 
 export interface HandTunedSpec {
   readonly id: string;
@@ -215,3 +216,22 @@ export function buildHandTunedLevels(): Level[] {
  * "daily maze" use case simply rotate the seed per day.
  */
 export const PACK_SEED = 0;
+
+/**
+ * The canonical seed for a bundled-pack level, or undefined for custom
+ * levels (which keep their authored layout for any seed).
+ *
+ * The hand-tuned layouts are authored ASCII maps that the maze generator
+ * cannot reproduce, so the seed-to-maze derivation is identity for hand
+ * levels: `createGame` passes them through untouched (see `seedLevel` in
+ * sim.ts), and the validator replays them with the pack seed. Keeping the
+ * derivation explicit here (instead of an id-regex check inside the sim)
+ * means the solver pipeline and the game pipeline provably agree on the
+ * level document for every bundled level.
+ */
+export function bundledLevelSeed(id: string): number | undefined {
+  if (/^hand-\d{2}$/.test(id)) return PACK_SEED;
+  const gen = /^gen-(\d{2})$/.exec(id);
+  if (gen) return GENERATED_BASE_SEED + (Number(gen[1]) - 1);
+  return undefined;
+}

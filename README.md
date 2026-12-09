@@ -96,7 +96,11 @@ input with descriptive errors). Example — `packages/core/sample-level.json`:
 
 Every bundled level is solver-validated: `npm run validate:levels` runs the
 state-space solver (`solveLevel` in `packages/core/src/solver.ts`) over all 32
-levels and reports solvability and minimal loop count against par.
+levels and reports solvability and minimal loop count against par. Each level
+is solved and replayed on its canonical seed (`bundledLevelSeed` in
+`packages/core/src/hand-tuned.ts`: `gen-NN` → `GENERATED_BASE_SEED + (NN - 1)`,
+`hand-NN` → `PACK_SEED`), the same seed `createGame` uses to derive the maze,
+so the solver's proof and the game's level document always agree.
 
 ## Architecture notes
 
