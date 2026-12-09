@@ -129,7 +129,7 @@ describe('tick: movement and wall collision', () => {
   it('blocks movement into a closed gate', () => {
     const level = openLevel(3, 1, {
       plates: [{ id: 'p1', at: { x: 0, y: 0 } }],
-      gates: [{ id: 'g1', at: { x: 1, y: 0 }, plates: ['p1'], holdTicks: 1 }],
+      gates: [{ id: 'g1', at: { x: 1, y: 0 }, plates: ['p1'], holdTicks: 1, mode: 'any' }],
     });
     let state = createGame(level, 1);
     state = tick(state, ACTION_RIGHT); // blocked by closed gate at (1,0)

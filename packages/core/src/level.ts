@@ -28,6 +28,12 @@ const gateSchema = z.object({
   plates: z.array(z.string().min(1)).min(1),
   /** Consecutive ticks a plate must be held before the gate opens. */
   holdTicks: z.number().int().min(1),
+  /**
+   * 'any' (default): one plate held for K ticks opens the gate.
+   * 'all': every linked plate must be held simultaneously, each by a
+   * different echo/anchor — one echo can never satisfy an 'all' gate.
+   */
+  mode: z.enum(['any', 'all']).default('any'),
 });
 
 /** An anchor: an echo that freezes permanently as a wall. */
@@ -133,6 +139,25 @@ export const levelSchema = z
           code: z.ZodIssueCode.custom,
           path: ['anchors', i, 'at'],
           message: `anchor at (${a.at.x},${a.at.y}) is out of bounds`,
+        });
+      }
+    }
+
+    // Anchors must not sit on the start or goal cell: an anchor is a permanent
+    // wall, so it would make the level unsolvable (or trivially paradox-prone).
+    for (const [i, a] of level.anchors.entries()) {
+      if (a.at.x === level.start.x && a.at.y === level.start.y) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['anchors', i, 'at'],
+          message: `anchor at (${a.at.x},${a.at.y}) overlaps the start cell`,
+        });
+      }
+      if (a.at.x === level.goal.x && a.at.y === level.goal.y) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['anchors', i, 'at'],
+          message: `anchor at (${a.at.x},${a.at.y}) overlaps the goal cell`,
         });
       }
     }

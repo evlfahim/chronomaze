@@ -56,5 +56,14 @@ export {
 } from './echo.js';
 export type { EchoTick, EchoTimeline } from './echo.js';
 
-export { createGame, tick, stateHash, gateIsOpen, isGateOpen, SimError } from './sim.js';
-export type { SimState, SimStatus } from './sim.js';
+export {
+  createGame,
+  tick,
+  stateHash,
+  gateIsOpen,
+  isGateOpen,
+  makeAnchorEcho,
+  anchorEchoes,
+  SimError,
+} from './sim.js';
+export type { SimState, SimStatus, AnchorEcho } from './sim.js';

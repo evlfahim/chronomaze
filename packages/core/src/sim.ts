@@ -31,7 +31,19 @@
  *  - `isGateOpen(state, gateId)` exposes the per-tick gate state for the
  *    renderer and HUD
  *
- * Anchors (step 8) and the solver (step 9) build on this state shape.
+ * Scope of step 8 (anchors + multi-plate simultaneous hold):
+ *  - anchor echoes are level-authored frozen echoes: they occupy their cell on
+ *    EVERY tick of every loop, so they act as permanent echo-as-wall obstacles
+ *    and as permanent plate holders (an anchor on a linked plate holds its
+ *    gate open forever)
+ *  - a gate with several linked plates has a `mode`:
+ *      - 'any' (default): one plate held for K ticks opens the gate (step 7)
+ *      - 'all': EVERY linked plate must be held for K consecutive loop-ticks
+ *        ending at the current tick, each by a DIFFERENT echo (or anchor).
+ *        One echo can never satisfy an 'all' gate on its own, which is what
+ *        makes multi-echo puzzles possible.
+ *
+ * The solver (step 9) builds on this state shape.
  */
 
 import { WALL_N, WALL_E, WALL_S, WALL_W } from './maze.js';
@@ -84,6 +96,24 @@ export function makeAnchorEcho(x: number, y: number, width: number, height: numb
  */
 export function anchorEchoes(level: Level): AnchorEcho[] {
   return level.anchors.map((a) => makeAnchorEcho(a.at.x, a.at.y, level.width, level.height));
+}
+
+/**
+ * Whether an echo (recorded timeline or frozen anchor timeline) occupies cell
+ * (x, y) on loop tick `loopTick`. Anchors are static, so their timeline covers
+ * every tick; recorded echoes simply run out of ticks.
+ */
+function echoOccupiesLoopTick(
+  echo: { readonly ticks: readonly EchoTick[] },
+  loopTick: number,
+  x: number,
+  y: number,
+): boolean {
+  if (loopTick < 0) {
+    return false;
+  }
+  const t = echo.ticks[loopTick];
+  return t !== undefined && t.x === x && t.y === y;
 }
 
 /** Lifecycle status of a simulation run. */
@@ -241,11 +271,12 @@ export function tick(state: SimState, input: number): SimState {
     const ty = state.y + dir.dy;
     const blocked = isBlocked(level, state.x, state.y, dir.wall, tx, ty, openGates);
     if (!blocked) {
-      // Echo-as-wall: if a replayed echo occupies the target cell on this
-      // tick, the move is a paradox collision, not a move. The echo's
-      // loop-relative tick is `state.tick - loopStartTick` (the state's tick
-      // counter is the tick index within the current loop).
-      if (echoOccupiesCell(state.echoes, state.loopStartTick, state.tick, tx, ty)) {
+      // Echo-as-wall: if a replayed echo or a frozen anchor occupies the
+      // target cell on this tick, the move is a paradox collision, not a
+      // move. The echo's loop-relative tick is `state.tick - loopStartTick`
+      // (the state's tick counter is the tick index within the current loop).
+      if (echoOccupiesCell(state.echoes, state.loopStartTick, state.tick, tx, ty) ||
+          anchorOccupiesCell(level, state.loopStartTick, state.tick, tx, ty)) {
         paradox = true;
       } else {
         nx = tx;
@@ -375,12 +406,31 @@ function echoOccupiesCell(
   y: number,
 ): boolean {
   const loopTick = tick - loopStartTick;
-  if (loopTick < 0) {
+  for (const echo of echoes) {
+    if (echoOccupiesLoopTick(echo, loopTick, x, y)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether a frozen anchor occupies cell (x, y) on absolute tick `tick`.
+ * Anchors are permanent: they occupy their cell on every tick of every loop,
+ * so this is a pure cell comparison (bounds-checked for safety).
+ */
+function anchorOccupiesCell(
+  level: Level,
+  loopStartTick: number,
+  tick: number,
+  x: number,
+  y: number,
+): boolean {
+  if (tick - loopStartTick < 0) {
     return false;
   }
-  for (const echo of echoes) {
-    const t = echo.ticks[loopTick];
-    if (t !== undefined && t.x === x && t.y === y) {
+  for (const a of level.anchors) {
+    if (a.at.x === x && a.at.y === y) {
       return true;
     }
   }
@@ -422,11 +472,20 @@ function isBlocked(
 /**
  * Whether a gate is open on the current tick.
  *
- * A gate is open only while at least one of its linked plates has been
- * occupied by a COMPLETED echo for `holdTicks` consecutive loop-ticks ending
- * at the current tick. The live player's own presence on a plate never opens
- * a gate — only echo history counts — so a single-tick brush of a plate (by
- * the player or by an echo) never opens anything.
+ * A gate is open only while its linked plates have been occupied by
+ * COMPLETED echoes and/or frozen anchors for `holdTicks` consecutive
+ * loop-ticks ending at the current tick. The live player's own presence on a
+ * plate never opens a gate — only echo history counts — so a single-tick
+ * brush of a plate (by the player or by an echo) never opens anything.
+ *
+ * Gate modes:
+ *  - 'any' (default): at least one linked plate held for K consecutive ticks
+ *    by a single echo/anchor opens the gate.
+ *  - 'all': EVERY linked plate must be held for K consecutive loop-ticks
+ *    ending at the current tick, each held by a DIFFERENT echo/anchor. One
+ *    echo can never satisfy an 'all' gate on its own (it can only stand on
+ *    one cell per tick), so multi-plate levels require routing multiple
+ *    loops' echoes to cooperate.
  *
  * Echo timelines are indexed by per-loop tick, so the absolute tick maps to a
  * loop tick via `tick - loopStartTick`.
@@ -437,26 +496,32 @@ export function gateIsOpen(
   loopStartTick: number,
   tick: number,
   gate: Level['gates'][number],
+  anchors: readonly { readonly ticks: readonly EchoTick[] }[] = [],
 ): boolean {
   const loopTick = tick - loopStartTick;
   if (loopTick < 0) {
     return false;
   }
-  const plateCells = new Set<string>();
+  const plateCells = new Map<string, string>(); // "x,y" -> plate id
   for (const pid of gate.plates) {
     const plate = level.plates.find((p) => p.id === pid);
     if (plate) {
-      plateCells.add(`${plate.at.x},${plate.at.y}`);
+      plateCells.set(`${plate.at.x},${plate.at.y}`, pid);
     }
   }
   if (plateCells.size === 0) {
     return false;
   }
   const k = gate.holdTicks;
-  // Check every completed echo: does it occupy a linked plate for k
-  // consecutive loop-ticks ending exactly at `loopTick`?
-  for (const echo of echoes) {
-    if (echo.ticks.length < k) {
+  const mode = gate.mode ?? 'any';
+
+  // Collect, per echo/anchor (recorded echoes first, then frozen anchors),
+  // the set of linked plates it holds for K consecutive loop-ticks ending
+  // exactly at `loopTick`.
+  const holders: { readonly ticks: readonly EchoTick[] }[] = [...echoes, ...anchors];
+  const heldPlates = new Set<string>();
+  for (const holder of holders) {
+    if (holder.ticks.length < k) {
       continue;
     }
     let held = 0;
@@ -464,7 +529,7 @@ export function gateIsOpen(
       if (i < 0) {
         break;
       }
-      const t = echo.ticks[i];
+      const t = holder.ticks[i];
       if (t !== undefined && plateCells.has(`${t.x},${t.y}`)) {
         held++;
       } else {
@@ -472,10 +537,32 @@ export function gateIsOpen(
       }
     }
     if (held >= k) {
-      return true;
+      // This holder is on one cell for the whole window, so it can hold at
+      // most one plate; record which one.
+      const t = holder.ticks[loopTick]!;
+      const pid = plateCells.get(`${t.x},${t.y}`);
+      if (pid !== undefined) {
+        heldPlates.add(pid);
+      }
     }
   }
-  return false;
+
+  if (mode === 'all') {
+    // Every linked plate must be held, each by a different holder. Since
+    // each holder contributes at most one plate, heldPlates.size === gate.plates
+    // implies the distinctness requirement is met.
+    const required = new Set(gate.plates);
+    if (heldPlates.size < required.size) {
+      return false;
+    }
+    for (const pid of required) {
+      if (!heldPlates.has(pid)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return heldPlates.size > 0;
 }
 
 /**
@@ -488,7 +575,14 @@ export function isGateOpen(state: SimState, gateId: string): boolean {
   if (!gate) {
     return false;
   }
-  return gateIsOpen(state.level, state.echoes, state.loopStartTick, state.tick, gate);
+  return gateIsOpen(
+    state.level,
+    state.echoes,
+    state.loopStartTick,
+    state.tick,
+    gate,
+    anchorEchoes(state.level),
+  );
 }
 
 /**
